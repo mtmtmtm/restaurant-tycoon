@@ -11,6 +11,7 @@
 import type { StationKind } from '../config/catalog';
 import type { EmpireState, RestaurantState } from '../empire/types';
 import { assertValidGrid, isTile } from './grid';
+import { assertValidObjects } from './layout';
 import { hasOwn, type TaskId } from './leases';
 import type { Inventory, Party, PartyStatus, ServiceState, WorkItem } from './service';
 import { startingInventory } from './service';
@@ -62,6 +63,7 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
   r.inventory ??= startingInventory();
   r.tables ??= {};
   r.stations ??= {};
+  r.objects ??= {};
   if (r.grid !== undefined) assertValidGrid(r.grid, id);
   const inv = r.inventory;
   if (!isRecord(inv)) return fail(`restaurant ${id} inventory is invalid`);
@@ -93,6 +95,7 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
       fail(`restaurant ${id} station ${sid} is invalid`);
     }
   }
+  assertValidObjects(id, r as unknown as RestaurantState);
   return r as unknown as RestaurantState;
 }
 

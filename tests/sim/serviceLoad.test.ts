@@ -242,7 +242,7 @@ describe('GameSim.load: legacy restaurant records', () => {
     const sim = GameSim.newGame({ seed: 9 });
     sim.load(legacy);
     const r = activeRestaurant(sim);
-    expect(r).toEqual({ id: rid, name: 'Old Place', inventory: startingInventory(), tables: {}, stations: {} });
+    expect(r).toEqual({ id: rid, name: 'Old Place', inventory: startingInventory(), tables: {}, stations: {}, objects: {} });
     expect(sim.empire.cash).toBe(123);
     expect(sim.board.tasks).toEqual({});
     expect(sim.staff).toEqual({});

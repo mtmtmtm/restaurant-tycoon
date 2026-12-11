@@ -20,7 +20,7 @@ import { CATALOG, type StationKind } from '../config/catalog';
 import type { DishId } from '../config/recipes';
 import type { EmpireState, RestaurantState } from '../empire/types';
 import type { AgentHost } from './agents';
-import { nextId } from './ids';
+import { nextId, type IdState } from './ids';
 import { hasOwn, type LeaseKey, type TaskId } from './leases';
 import type { Rng } from './rng';
 import type { EntityId, EntityMap, Tile } from './types';
@@ -179,20 +179,30 @@ export function activeRestaurant(sim: { readonly empire: EmpireState }): Restaur
 
 /** Adds a table to the active restaurant's service registry. */
 export function registerTable(sim: ServiceHost, seatCount: number, interactionTile?: Tile): EntityId {
+  return registerTableIn(activeRestaurant(sim), sim.ids, seatCount, interactionTile);
+}
+
+/** Adds a table to the given restaurant's registry (layout building). */
+export function registerTableIn(r: RestaurantState, ids: IdState, seatCount: number, interactionTile?: Tile): EntityId {
   if (!Number.isInteger(seatCount) || seatCount < 1) throw new RangeError(`registerTable: bad seat count ${seatCount}`);
-  const id = nextId(sim.ids, 'table');
+  const id = nextId(ids, 'table');
   const table: TableState = { id, seatCount, partyId: null, dirty: false, plates: 0, clearTaskId: null };
   if (interactionTile) table.interactionTile = { ...interactionTile };
-  activeRestaurant(sim).tables[id] = table;
+  r.tables[id] = table;
   return id;
 }
 
 /** Adds a station to the active restaurant; slots come from the catalog. */
 export function registerStation(sim: ServiceHost, kind: StationKind, interactionTile?: Tile): EntityId {
-  const id = nextId(sim.ids, kind);
+  return registerStationIn(activeRestaurant(sim), sim.ids, kind, interactionTile);
+}
+
+/** Adds a station to the given restaurant's registry (layout building). */
+export function registerStationIn(r: RestaurantState, ids: IdState, kind: StationKind, interactionTile?: Tile): EntityId {
+  const id = nextId(ids, kind);
   const station: StationState = { id, kind, slots: CATALOG[kind].slots };
   if (interactionTile) station.interactionTile = { ...interactionTile };
-  activeRestaurant(sim).stations[id] = station;
+  r.stations[id] = station;
   return id;
 }
 

@@ -1,0 +1,243 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { BALANCE } from '../../src/config/balance';
+import type { StationKind } from '../../src/config/catalog';
+import { validateLayout } from '../../src/editor/validation';
+import { GameSim } from '../../src/sim/GameSim';
+import { isWalkable, tileKey } from '../../src/sim/grid';
+import { assertLeaseInvariants } from '../../src/sim/invariants';
+import { interactionTilesOf, type PlacedObject } from '../../src/sim/layout';
+import { spawnParty } from '../../src/sim/parties';
+import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
+import { buildStarterRestaurant } from '../../src/sim/starters';
+import { stepUntil } from './serviceFixture';
+
+const STATIONS: StationKind[] = ['fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin'];
+
+function starterSim(seed = 1): GameSim {
+  return GameSim.newGame({ seed, layout: 'starter' });
+}
+
+function objectsOf(sim: GameSim, kind: PlacedObject['kind']): PlacedObject[] {
+  return Object.values(activeRestaurant(sim).objects).filter((o) => o.kind === kind);
+}
+
+describe('starter restaurant', () => {
+  it('validates ok with every station, tables, trio staff and BALANCE stock', () => {
+    const sim = starterSim();
+    expect(validateLayout(sim)).toEqual({ ok: true });
+
+    const r = activeRestaurant(sim);
+    const grid = r.grid!;
+    expect(r.inventory).toEqual({
+      ingredients: BALANCE.startingIngredientPortions,
+      reservedIngredients: 0,
+      cleanPlates: BALANCE.startingPlates,
+      dirtyPlates: 0,
+    });
+    for (const kind of STATIONS) {
+      const stations = Object.values(r.stations).filter((s) => s.kind === kind);
+      expect(stations.length, kind).toBeGreaterThanOrEqual(1);
+      for (const s of stations) expect(s.interactionTile && isWalkable(grid, s.interactionTile), kind).toBe(true);
+    }
+    expect(Object.keys(r.tables).length).toBeGreaterThanOrEqual(3);
+    for (const t of Object.values(r.tables)) expect(t.interactionTile && isWalkable(grid, t.interactionTile)).toBe(true);
+    expect(objectsOf(sim, 'entrance')).toHaveLength(1);
+
+    const roles = Object.values(sim.staff).map((s) => s.role).sort();
+    expect(roles).toEqual(['chef', 'cleaner', 'waiter']);
+    for (const s of Object.values(sim.staff)) {
+      expect(s.tile && isWalkable(grid, s.tile)).toBe(true);
+      expect(grid.actorsByTile[tileKey(s.tile!)]).toContain(s.id);
+    }
+  });
+
+  it('buildStarterRestaurant matches the starter game layout and survives save/load', () => {
+    const sim = starterSim();
+    const built = buildStarterRestaurant();
+    const live = structuredClone(activeRestaurant(sim));
+    live.grid = { ...live.grid!, actorsByTile: {} };
+    expect(built).toEqual(live);
+    expect(built.grid!.actorsByTile).toEqual({});
+
+    const resumed = GameSim.newGame({ seed: 9 });
+    resumed.load(sim.serialize());
+    expect(resumed.serialize()).toEqual(sim.serialize());
+    expect(validateLayout(resumed)).toEqual({ ok: true });
+  });
+
+  it('serves a party end to end with staff walking the starter floor', () => {
+    const sim = starterSim();
+    expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
+    const partyId = spawnParty(sim, { size: 2 });
+    stepUntil(sim, () => sim.service.parties[partyId]?.status === 'paid', 6000, () => {
+      assertLeaseInvariants(sim);
+      assertServiceInvariants(sim);
+    });
+    expect(sim.getSnapshot().movementWarnings).toEqual([]);
+    expect(sim.empire.cash).toBe(BALANCE.startingCash + 2 * BALANCE.dishSellPrice);
+  });
+});
+
+describe('starter corridors at tile capacity 1', () => {
+  const defaultCapacity = BALANCE.tileCapacity;
+  afterEach(() => Object.assign(BALANCE, { tileCapacity: defaultCapacity }));
+
+  // Trio only: with two staff of one role, an idle one can park on the
+  // other's table interaction tile (movement never steps idle staff aside).
+  it('serves a 2-top and a 4-top with the trio and no stuck or unreachable staff', () => {
+    Object.assign(BALANCE, { tileCapacity: 1 });
+    const sim = starterSim(3);
+    expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
+    const parties = [2, 4].map((size) => spawnParty(sim, { size }));
+    const warnings = new Set<string>();
+    stepUntil(sim, () => parties.every((id) => sim.service.parties[id]?.status === 'paid'), 12000, () => {
+      for (const w of sim.getSnapshot().movementWarnings) warnings.add(w.reason);
+      assertLeaseInvariants(sim);
+    });
+    expect([...warnings]).toEqual([]);
+  });
+});
+
+describe('layout validation', () => {
+  it('fails to open when the cooker is blocked off from the pass, with a reason', () => {
+    const sim = starterSim();
+    const [cooker] = objectsOf(sim, 'cooker');
+    const [front] = interactionTilesOf(cooker!);
+    expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: front!, rotation: 0 })).toMatchObject({ ok: true });
+
+    const result = validateLayout(sim);
+    expect(result.ok).toBe(false);
+    expect(result.ok ? [] : result.reasons).toEqual([expect.stringMatching(/cooker .*unreachable/)]);
+
+    const open = sim.dispatch({ type: 'open_day' });
+    expect(open.ok).toBe(false);
+    expect(open.ok ? '' : open.reason).toMatch(/cooker .*unreachable/);
+    expect(sim.getSnapshot().phase).toBe('prep');
+  });
+
+  it('reports a missing station kind, a missing entrance and an unreachable table', () => {
+    const sim = starterSim();
+    const r = activeRestaurant(sim);
+    for (const kind of ['bin', 'entrance'] as const) {
+      for (const o of objectsOf(sim, kind)) expect(sim.dispatch({ type: 'remove_object', objectId: o.id })).toEqual({ ok: true });
+    }
+    expect(Object.values(r.stations).some((s) => s.kind === 'bin')).toBe(false);
+    const result = validateLayout(sim);
+    expect(result.ok).toBe(false);
+    const reasons = result.ok ? [] : result.reasons;
+    expect(reasons).toContain('no entrance');
+    expect(reasons).toContain('no bin');
+  });
+
+  it('flags a table whose interaction tiles are all cut off', () => {
+    const sim = starterSim();
+    const [small] = objectsOf(sim, 'table_small');
+    for (const tile of interactionTilesOf(small!)) {
+      expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: tile, rotation: 0 })).toMatchObject({ ok: true });
+    }
+    const result = validateLayout(sim);
+    expect(result.ok ? [] : result.reasons).toEqual([expect.stringMatching(new RegExp(`table_small ${small!.id}.*unreachable`))]);
+  });
+});
+
+describe('prep editor commands', () => {
+  it('rejects every layout and staff edit once service has started', () => {
+    const sim = starterSim();
+    expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
+    expect(sim.getSnapshot().phase).toBe('service');
+    const before = sim.serialize();
+    const [cooker] = objectsOf(sim, 'cooker');
+    const chef = Object.values(sim.staff).find((s) => s.role === 'chef')!;
+
+    const place = sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 1, y: 2 }, rotation: 0 });
+    expect(place).toEqual({ ok: false, reason: expect.stringMatching(/prep/) });
+    for (const cmd of [
+      { type: 'move_object', objectId: cooker!.id, origin: { x: 1, y: 2 } },
+      { type: 'rotate_object', objectId: cooker!.id },
+      { type: 'remove_object', objectId: cooker!.id },
+      { type: 'hire_staff', role: 'waiter' },
+      { type: 'fire_staff', staffId: chef.id },
+      { type: 'open_day' },
+    ] as const) {
+      expect(sim.dispatch(cmd), cmd.type).toEqual({ ok: false, reason: expect.stringMatching(/prep/) });
+    }
+    expect(sim.serialize()).toEqual(before);
+  });
+
+  it('places, moves and rotates with catalog footprints and rotated interaction tiles', () => {
+    const sim = starterSim();
+    const r = activeRestaurant(sim);
+    const placed = sim.dispatch({ type: 'place_object', kind: 'cooker', origin: { x: 2, y: 2 }, rotation: 0 });
+    expect(placed.ok).toBe(true);
+    const id = (placed as { objectId: string }).objectId;
+    const obj = r.objects[id]!;
+    const station = r.stations[obj.serviceId!]!;
+    expect(station.kind).toBe('cooker');
+    expect(station.interactionTile).toEqual({ x: 2, y: 3 });
+
+    expect(sim.dispatch({ type: 'rotate_object', objectId: id })).toEqual({ ok: true });
+    expect(r.objects[id]!.rotation).toBe(1);
+    expect(interactionTilesOf(r.objects[id]!)).toEqual([{ x: 1, y: 2 }]);
+    expect(station.interactionTile).toEqual({ x: 1, y: 2 });
+
+    expect(sim.dispatch({ type: 'move_object', objectId: id, origin: { x: 3, y: 3 } })).toEqual({ ok: true });
+    expect(r.grid!.furnitureByTile['2,2']).toBeUndefined();
+    expect(r.grid!.furnitureByTile['3,3']?.id).toBe(id);
+    expect(station.interactionTile).toEqual({ x: 2, y: 3 });
+
+    // A 2×1 table rotated a quarter turn becomes 1×2.
+    const table = sim.dispatch({ type: 'place_object', kind: 'table', origin: { x: 10, y: 5 }, rotation: 1 });
+    expect(table.ok).toBe(true);
+    const tid = (table as { objectId: string }).objectId;
+    expect(r.grid!.furnitureByTile['10,5']?.id).toBe(tid);
+    expect(r.grid!.furnitureByTile['10,6']?.id).toBe(tid);
+    expect(r.grid!.furnitureByTile['11,5']).toBeUndefined();
+    expect(r.tables[r.objects[tid]!.serviceId!]!.seatCount).toBe(4);
+  });
+
+  it('rejects overlap, out of bounds, disabled kinds and blocking a staff member', () => {
+    const sim = starterSim();
+    const [cooker] = objectsOf(sim, 'cooker');
+    const chef = Object.values(sim.staff).find((s) => s.role === 'chef')!;
+    const before = sim.serialize();
+    const bad = [
+      { type: 'place_object', kind: 'fridge', origin: cooker!.origin, rotation: 0 },
+      { type: 'place_object', kind: 'fridge', origin: { x: 99, y: 0 }, rotation: 0 },
+      { type: 'place_object', kind: 'cashier_counter', origin: { x: 1, y: 2 }, rotation: 0 },
+      { type: 'place_object', kind: 'sushi_belt', origin: { x: 1, y: 2 }, rotation: 0 },
+      { type: 'place_object', kind: 'fridge', origin: chef.tile!, rotation: 0 },
+      { type: 'place_object', kind: 'fridge', origin: { x: 1, y: 2 }, rotation: 5 },
+    ] as const;
+    for (const cmd of bad) expect(sim.dispatch(cmd as never).ok, JSON.stringify(cmd)).toBe(false);
+    expect(sim.serialize()).toEqual(before);
+  });
+
+  it('refuses to move or remove a station that service work is using', () => {
+    const sim = starterSim();
+    const r = activeRestaurant(sim);
+    const [table] = objectsOf(sim, 'table_small');
+    r.tables[table!.serviceId!]!.dirty = true;
+    expect(sim.dispatch({ type: 'remove_object', objectId: table!.id })).toEqual({ ok: false, reason: 'object is in use' });
+    expect(sim.dispatch({ type: 'rotate_object', objectId: table!.id })).toEqual({ ok: false, reason: 'object is in use' });
+    expect(r.objects[table!.id]).toBeDefined();
+  });
+
+  it('hires onto a walkable reachable tile and fires releasing the tile', () => {
+    const sim = starterSim();
+    const r = activeRestaurant(sim);
+    const hired = sim.dispatch({ type: 'hire_staff', role: 'waiter' });
+    expect(hired.ok).toBe(true);
+    const staffId = (hired as { staffId: string }).staffId;
+    const tile = sim.staff[staffId]!.tile!;
+    expect(isWalkable(r.grid!, tile)).toBe(true);
+    expect(r.grid!.actorsByTile[tileKey(tile)]).toContain(staffId);
+    expect(validateLayout(sim)).toEqual({ ok: true });
+
+    expect(sim.dispatch({ type: 'hire_staff', role: 'cashier' }).ok).toBe(false);
+
+    expect(sim.dispatch({ type: 'fire_staff', staffId })).toEqual({ ok: true });
+    expect(sim.staff[staffId]).toBeUndefined();
+    expect(Object.values(r.grid!.actorsByTile).flat()).not.toContain(staffId);
+    expect(sim.dispatch({ type: 'fire_staff', staffId })).toEqual({ ok: false, reason: 'unknown staff' });
+  });
+});

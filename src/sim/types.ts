@@ -81,4 +81,9 @@ export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service' 
 
 export interface NewGameOptions {
   seed: number;
+  /**
+   * `empty` (default): no floor, no staff (tests register what they need).
+   * `starter`: the prebuilt starter floor plus the chef / waiter / cleaner trio.
+   */
+  layout?: 'empty' | 'starter';
 }

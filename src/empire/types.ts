@@ -4,6 +4,7 @@
  */
 
 import type { GridState } from '../sim/grid';
+import type { PlacedObject } from '../sim/layout';
 import type { Inventory, StationState, TableState } from '../sim/service';
 import type { EntityId, EntityMap } from '../sim/types';
 
@@ -19,6 +20,8 @@ export interface RestaurantState {
   tables: EntityMap<TableState>;
   /** Service registry of kitchen/cleaning stations. */
   stations: EntityMap<StationState>;
+  /** Placed furniture (layout editor). Tables and stations link to the registries above. */
+  objects: EntityMap<PlacedObject>;
 }
 
 export interface EmpireState {

@@ -111,16 +111,22 @@ export function releaseActorTile(grid: GridState, tile: Tile, actorId: string): 
   if (actors.length === 0) delete grid.actorsByTile[key];
 }
 
-/** Records the catalog footprint at rotation 0, with the given tile as its top-left. */
-export function placeFurniture(grid: GridState, id: string, kind: ObjectKind, origin: Tile): boolean {
+/**
+ * Records the catalog footprint with the given tile as its top-left. Odd
+ * quarter-turn rotations swap the footprint's width and height.
+ */
+export function placeFurniture(grid: GridState, id: string, kind: ObjectKind, origin: Tile, rotation = 0): boolean {
   const { footprint, blocksPath } = CATALOG[kind];
   if (!isInBounds(grid, origin) || Object.values(grid.furnitureByTile).some((item) => item?.id === id)) {
     return false;
   }
 
+  const odd = rotation % 2 !== 0;
+  const w = odd ? footprint.h : footprint.w;
+  const h = odd ? footprint.w : footprint.h;
   const keys: string[] = [];
-  for (let dy = 0; dy < footprint.h; dy++) {
-    for (let dx = 0; dx < footprint.w; dx++) {
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
       const tile = { x: origin.x + dx, y: origin.y + dy };
       const key = tileKey(tile);
       if (!isInBounds(grid, tile) || grid.blockedTerrain[key] || grid.furnitureByTile[key]) return false;
