@@ -15,7 +15,7 @@ import { leaseKey } from '../../src/sim/leases';
 import { spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
 import { createTask } from '../../src/sim/tasks';
-import { serviceSim, stepUntil } from './serviceFixture';
+import { enterUnscheduledService, serviceSim, stepUntil } from './serviceFixture';
 
 describe('grid occupancy', () => {
   it('blocks a third actor and excludes an actor already on the tile', () => {
@@ -93,7 +93,7 @@ describe('staff movement', () => {
 
   it('cancels both claims and warns when two staff jam a capacity-one corridor', () => {
     Object.assign(BALANCE, { tileCapacity: 1 });
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1, layout: 'empty' }));
     const left = { x: 0, y: 0 };
     const right = { x: 3, y: 0 };
     const grid = activeRestaurant(sim).grid = createGrid(4, 1);
@@ -114,7 +114,7 @@ describe('staff movement', () => {
     expect(grid.actorsByTile).toEqual({ '1,0': [chef], '2,0': [waiter] });
     expect(canEnter(grid, right, chef)).toBe(true);
 
-    const resumed = GameSim.newGame({ seed: 2 });
+    const resumed = GameSim.newGame({ seed: 2, layout: 'empty' });
     const saved = sim.serialize();
     resumed.load(saved);
     const unreserved = sim.serialize();
@@ -135,7 +135,7 @@ describe('staff movement', () => {
 
   it('repaths around a newly full tile after waiting the configured interval', () => {
     Object.assign(BALANCE, { tileCapacity: 1 });
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1, layout: 'empty' }));
     const grid = activeRestaurant(sim).grid = createGrid(4, 2);
     const chef = addStaff(sim, 'chef');
     expect(placeStaff(sim, chef, { x: 0, y: 0 })).toBe(true);
@@ -156,7 +156,7 @@ describe('staff movement', () => {
   });
 
   it('cancels a task immediately when its destination is free but unreachable', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1, layout: 'empty' }));
     activeRestaurant(sim).grid = createGrid(3, 1, [{ x: 1, y: 0 }]);
     const chef = addStaff(sim, 'chef');
     expect(placeStaff(sim, chef, { x: 0, y: 0 })).toBe(true);

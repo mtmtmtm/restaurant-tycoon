@@ -55,6 +55,8 @@ export interface StationState {
   kind: StationKind;
   /** Concurrent use slots (pass: plated dishes it can hold). */
   slots: number;
+  /** 0–`equipmentConditionMax`; 0 = broken (wear.ts). */
+  condition: number;
 }
 
 export type PartyStatus =
@@ -87,7 +89,7 @@ export interface Party {
 
 export type OrderStatus = 'ordered' | 'preparing' | 'ready' | 'served' | 'cancelled';
 
-export type OrderBlock = 'no_stock' | 'no_plates' | 'no_station' | 'pass_full';
+export type OrderBlock = 'no_stock' | 'no_plates' | 'no_station' | 'broken_equipment' | 'pass_full';
 
 export interface Order {
   id: EntityId;
@@ -200,7 +202,7 @@ export function registerStation(sim: ServiceHost, kind: StationKind, interaction
 /** Adds a station to the given restaurant's registry (layout building). */
 export function registerStationIn(r: RestaurantState, ids: IdState, kind: StationKind, interactionTile?: Tile): EntityId {
   const id = nextId(ids, kind);
-  const station: StationState = { id, kind, slots: CATALOG[kind].slots };
+  const station: StationState = { id, kind, slots: CATALOG[kind].slots, condition: BALANCE.equipmentConditionMax };
   if (interactionTile) station.interactionTile = { ...interactionTile };
   r.stations[id] = station;
   return id;

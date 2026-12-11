@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { BALANCE } from '../../src/config/balance';
+import { CATALOG } from '../../src/config/catalog';
+import { assignAvailableStaff } from '../../src/sim/agents';
+import { DEBT_BAILOUT_FLOOR } from '../../src/sim/economy';
+import { GameSim } from '../../src/sim/GameSim';
+import { assertLeaseInvariants } from '../../src/sim/invariants';
+import { leaseKey } from '../../src/sim/leases';
+import { spawnParty } from '../../src/sim/parties';
+import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
+import { createTask, getTask, tryClaimTask } from '../../src/sim/tasks';
+import { repairCostOf } from '../../src/sim/wear';
+import { serviceSim, stepUntil } from './serviceFixture';
+
+describe('equipment wear', () => {
+  it('wears stations by catalog wearPerUse on each completed use', () => {
+    const { sim, stations } = serviceSim();
+    const r = activeRestaurant(sim);
+    const partyId = spawnParty(sim, { size: 1 });
+    stepUntil(sim, () => sim.service.parties[partyId]!.status === 'paid');
+    const max = BALANCE.equipmentConditionMax;
+    expect(r.stations[stations.fridge]!.condition).toBe(max - CATALOG.fridge.wearPerUse);
+    expect(r.stations[stations.prep]!.condition).toBe(max - CATALOG.prep.wearPerUse);
+    expect(r.stations[stations.cooker]!.condition).toBe(max - CATALOG.cooker.wearPerUse);
+    expect(r.stations[stations.pass]!.condition).toBe(max);
+  });
+
+  it('wear to broken prevents cook claim; the order waits as broken_equipment', () => {
+    const { sim, stations } = serviceSim({ tables: [2] });
+    const r = activeRestaurant(sim);
+    const cooker = r.stations[stations.cooker]!;
+    cooker.condition = CATALOG.cooker.wearPerUse; // exactly one more cook
+    const partyId = spawnParty(sim, { size: 2 });
+    const party = () => sim.service.parties[partyId]!;
+    const orders = () => party().orderIds.map((id) => sim.service.orders[id]!);
+
+    stepUntil(sim, () => orders().some((o) => o.status === 'ready' || o.status === 'served'), 4000, () => {
+      assertServiceInvariants(sim);
+      assertLeaseInvariants(sim);
+    });
+    expect(cooker.condition).toBe(0);
+    // Run on: the second order is prepped but can never be cooked.
+    for (let i = 0; i < 400 && party().status !== 'left'; i++) {
+      sim.step();
+      assertServiceInvariants(sim);
+      const cookTasks = Object.values(sim.board.tasks).filter((t) => t.kind === 'cook_order');
+      expect(cookTasks.filter((t) => t.state === 'claimed' || t.state === 'in_progress')).toEqual([]);
+      expect(cookTasks.filter((t) => t.state === 'open')).toEqual([]);
+    }
+    const stuck = orders().find((o) => o.status === 'preparing');
+    expect(stuck?.prepped).toBe(true);
+    expect(stuck?.blocked).toBe('broken_equipment');
+    expect(Object.values(sim.board.tasks).filter((t) => t.kind === 'cook_order' && t.state === 'done')).toHaveLength(1);
+
+    // Direct claim of a broken cooker slot fails, from any path.
+    const chef = Object.values(sim.staff).find((s) => s.role === 'chef')!;
+    const slot = leaseKey.stationSlot(cooker.id, 0);
+    const taskId = createTask(sim, { kind: 'probe', createdTick: sim.tick, role: 'chef', requiredLeaseKeys: [slot] });
+    expect(tryClaimTask(sim, taskId, chef.id, [slot])).toBe(false);
+    assignAvailableStaff(sim);
+    expect(getTask(sim.board, taskId)!.state).toBe('open');
+    expect(sim.dispatch({ type: 'reassign_staff', staffId: chef.id, taskId }).ok).toBe(false);
+    expect(sim.board.leases[slot]).toBeUndefined();
+  });
+
+  it('cancels an open cook task queued on a cooker that breaks, so it replans as blocked', () => {
+    const { sim, stations } = serviceSim();
+    const cooker = activeRestaurant(sim).stations[stations.cooker]!;
+    const slot = leaseKey.stationSlot(cooker.id, 0);
+    const taskId = createTask(sim, { kind: 'probe', createdTick: sim.tick, role: 'chef', requiredLeaseKeys: [slot] });
+    sim.service.work[taskId] = { taskId, kind: 'cook_order', durationTicks: 1, elapsedTicks: 0, started: false };
+    cooker.condition = 0;
+    sim.step();
+    expect(getTask(sim.board, taskId)!.state).toBe('cancelled');
+    expect(sim.service.work[taskId]).toBeUndefined();
+  });
+});
+
+describe('repair_equipment', () => {
+  it('restores full condition in prep for the scaled repair cost, by object or station id', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const r = activeRestaurant(sim);
+    const obj = Object.values(r.objects).find((o) => o.kind === 'cooker')!;
+    const station = r.stations[obj.serviceId!]!;
+    station.condition = 0;
+    expect(repairCostOf(station)).toBe(CATALOG.cooker.repairCost);
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: obj.id })).toEqual({ ok: true });
+    expect(station.condition).toBe(BALANCE.equipmentConditionMax);
+    expect(sim.empire.cash).toBe(BALANCE.startingCash - CATALOG.cooker.repairCost);
+    expect(sim.ledger.costs.repairs).toBe(CATALOG.cooker.repairCost);
+
+    station.condition = 50;
+    const half = Math.ceil(CATALOG.cooker.repairCost / 2);
+    expect(repairCostOf(station)).toBe(half);
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: station.id })).toEqual({ ok: true });
+    expect(sim.ledger.costs.repairs).toBe(CATALOG.cooker.repairCost + half);
+
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: station.id })).toEqual({ ok: false, reason: 'already at full condition' });
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: 'nope' })).toEqual({ ok: false, reason: 'unknown equipment' });
+  });
+
+  it('is refused outside prep and when cash would cross the floor, changing nothing', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const r = activeRestaurant(sim);
+    const station = Object.values(r.stations).find((s) => s.kind === 'cooker')!;
+    station.condition = 0;
+    sim.empire.cash = DEBT_BAILOUT_FLOOR;
+    const before = sim.serialize();
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: station.id }).ok).toBe(false);
+    expect(sim.serialize()).toEqual(before);
+
+    sim.empire.cash = 1000;
+    sim.dispatch({ type: 'open_day' });
+    expect(sim.dispatch({ type: 'repair_equipment', targetId: station.id })).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/prep/),
+    });
+    expect(station.condition).toBe(0);
+  });
+
+  it('loads legacy stations at full condition and rejects bad condition', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const save = sim.serialize();
+    const rid = save.empire.activeRestaurantId;
+    const legacy = structuredClone(save);
+    for (const s of Object.values(legacy.empire.restaurants[rid]!.stations)) delete (s as { condition?: number }).condition;
+    const resumed = GameSim.newGame({ seed: 2 });
+    resumed.load(legacy);
+    expect(resumed.serialize()).toEqual(save);
+
+    const bad = structuredClone(save);
+    Object.values(bad.empire.restaurants[rid]!.stations)[0]!.condition = 101;
+    expect(() => resumed.load(bad)).toThrow(/station/);
+  });
+});

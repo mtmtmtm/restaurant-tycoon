@@ -42,6 +42,7 @@ import {
 } from './service';
 import { cancelTask, completeTask, createTask, getTask, isLive, releaseByTask, startTask, type Task } from './tasks';
 import type { EntityId, Tile } from './types';
+import { applyWear, isBroken, touchesBrokenStation } from './wear';
 
 const PRIORITY: Readonly<Record<Exclude<ServiceTaskKind, 'occupy_table'>, number>> = {
   deliver_order: 3,
@@ -100,13 +101,21 @@ function spokenFor(sim: ServiceHost): Set<string> {
   return out;
 }
 
+/** Slots of every working (not broken) station of `kind`. */
 function slotKeys(sim: ServiceHost, kind: StationKind): LeaseKey[] {
   const out: LeaseKey[] = [];
   for (const st of sortedValues(activeRestaurant(sim).stations)) {
-    if (st.kind !== kind) continue;
+    if (st.kind !== kind || isBroken(st)) continue;
     for (let i = 0; i < st.slots; i++) out.push(kind === 'pass' ? leaseKey.passSlot(st.id, i) : leaseKey.stationSlot(st.id, i));
   }
   return out;
+}
+
+/** No working station of `kind`: broken if one exists but is broken, else missing. */
+function missingReason(sim: ServiceHost, kind: StationKind): OrderBlock {
+  return Object.values(activeRestaurant(sim).stations).some((st) => st.kind === kind)
+    ? 'broken_equipment'
+    : 'no_station';
 }
 
 /**
@@ -160,6 +169,22 @@ export function cancelServiceTask(sim: ServiceHost, taskId: TaskId | null): void
   if (taskId === null) return;
   cancelTask(sim, taskId);
   delete sim.service.work[taskId];
+}
+
+/**
+ * Cancels open tasks that wait on a broken station, so the planner replans
+ * them (blocked `broken_equipment`) instead of leaving them unclaimable.
+ * Open tasks have run no start effects, so nothing else needs undoing.
+ */
+export function cancelOpenTasksOnBrokenStations(sim: ServiceHost): TaskId[] {
+  const out: TaskId[] = [];
+  for (const task of sortedValues(sim.board.tasks)) {
+    if (task.state !== 'open' || !task.requiredLeaseKeys?.length) continue;
+    if (!touchesBrokenStation(sim.empire, task.requiredLeaseKeys)) continue;
+    cancelServiceTask(sim, task.id);
+    out.push(task.id);
+  }
+  return out;
 }
 
 /** Reopens owned work while retaining its timer, start effects and reservations. */
@@ -235,7 +260,8 @@ function planOrder(sim: ServiceHost, order: Order, busy: Set<string>): void {
     if (inv.cleanPlates < 1) return block('no_plates');
     const fridge = pickSlot(sim, 'fridge', busy);
     const prep = pickSlot(sim, 'prep', busy);
-    if (!fridge || !prep) return block('no_station');
+    if (!fridge) return block(missingReason(sim, 'fridge'));
+    if (!prep) return block(missingReason(sim, 'prep'));
     order.blocked = null;
     order.taskId = addWork(sim, 'prep_order', stepSeconds(recipe, ['fridge', 'prep']), [fridge, prep], {
       orderId: order.id,
@@ -243,9 +269,9 @@ function planOrder(sim: ServiceHost, order: Order, busy: Set<string>): void {
     busy.add(fridge).add(prep);
   } else if (order.status === 'preparing' && order.prepped) {
     const cooker = pickSlot(sim, 'cooker', busy);
-    if (!cooker) return block('no_station');
+    if (!cooker) return block(missingReason(sim, 'cooker'));
     const pass = pickFreePassSlot(sim, busy);
-    if (!pass) return block('pass_full');
+    if (!pass) return block(slotKeys(sim, 'pass').length === 0 ? missingReason(sim, 'pass') : 'pass_full');
     order.blocked = null;
     order.taskId = addWork(sim, 'cook_order', stepSeconds(recipe, ['cooker', 'pass']), [cooker, pass], {
       orderId: order.id,
@@ -435,8 +461,10 @@ export function runServiceWork(sim: ServiceHost): void {
     }
     w.elapsedTicks += 1;
     if (w.elapsedTicks < w.durationTicks) continue;
+    const used = [...task.leaseKeys];
     completeTask(sim, task.id);
     delete sim.service.work[task.id];
+    applyWear(sim, used);
     onComplete(sim, w);
   }
 }

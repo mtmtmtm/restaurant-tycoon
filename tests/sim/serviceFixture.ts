@@ -17,14 +17,26 @@ export interface ServiceFixture {
 export function serviceSim(
   opts: { seed?: number; chefs?: number; waiters?: number; cleaners?: number; tables?: number[] } = {},
 ): ServiceFixture {
-  const sim = GameSim.newGame({ seed: opts.seed ?? 1 });
+  const sim = GameSim.newGame({ seed: opts.seed ?? 1, layout: 'empty' });
   for (let i = 0; i < (opts.chefs ?? 1); i++) addStaff(sim, 'chef');
   for (let i = 0; i < (opts.waiters ?? 1); i++) addStaff(sim, 'waiter');
   for (let i = 0; i < (opts.cleaners ?? 1); i++) addStaff(sim, 'cleaner');
   const kinds: StationKind[] = ['fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin'];
   const stations = Object.fromEntries(kinds.map((k) => [k, registerStation(sim, k)])) as Record<StationKind, EntityId>;
   const tables = (opts.tables ?? [2]).map((n) => registerTable(sim, n));
+  enterUnscheduledService(sim);
   return { sim, stations, tables };
+}
+
+/**
+ * Puts a prep sim into an unscheduled service day (no planned arrivals, no
+ * automatic close) without layout validation, so pipeline tests can drive
+ * parties by hand on a gridless restaurant. Goes through `load`, so the state
+ * is still validated.
+ */
+export function enterUnscheduledService(sim: GameSim): GameSim {
+  sim.load({ ...sim.serialize(), phase: 'service', dayClock: null });
+  return sim;
 }
 
 /** Steps one tick at a time until `done()` is true; throws after `max` ticks. */

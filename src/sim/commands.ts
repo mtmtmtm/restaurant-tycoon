@@ -23,8 +23,18 @@ export type SimCommand =
   | { type: 'reassign_staff'; staffId: string; taskId: string }
   | { type: 'set_task_priority'; taskId: string; priority: number }
   | LayoutCommand
+  /** Prep: opening hours for the next day, in ticks after service starts. */
+  | { type: 'set_schedule'; openTick: number; closeTick: number }
+  /** Prep: buy ingredient portions at `dishBuyPrice` each (soft-debt rules). */
+  | { type: 'buy_ingredients'; portions: number }
+  /** Prep: restore a station (station id or its placed object id) to full condition. */
+  | { type: 'repair_equipment'; targetId: string }
   /** Validates the layout, then moves prep → service. */
-  | { type: 'open_day' };
+  | { type: 'open_day' }
+  /** Service: close the doors now (no more arrivals; guests drain). */
+  | { type: 'close_day' }
+  /** Summary: acknowledge the report and start the next day's prep. */
+  | { type: 'next_day' };
 
 /**
  * `objectId` / `staffId` are set by `place_object` / `hire_staff`. A failed

@@ -110,6 +110,28 @@ export const BALANCE = {
   forecastGuestsAtReferenceRep: 12,
   /** pin: reference reputation for the forecast above. */
   forecastReferenceReputation: 50,
+  /**
+   * pin: demand curve. Guests scale linearly from `forecastFactorAtRep0` (rep 0)
+   * to `forecastFactorAtRep100` (rep 100), normalised so the reference
+   * reputation gives exactly `forecastGuestsAtReferenceRep` over the default
+   * window. A longer or shorter window scales the forecast proportionally.
+   */
+  forecastFactorAtRep0: 0.5,
+  forecastFactorAtRep100: 1.5,
+  /** pin: longest open window the player may set, in sim seconds. */
+  maxOpenWindowSeconds: 900,
+  /**
+   * pin: closing ends once guests are gone and staff work is done, or after
+   * this many sim seconds of closing, whichever is first (remaining staff
+   * work is then abandoned; dirty tables and plates carry to the next day).
+   */
+  closingMaxSeconds: 180,
+  /** pin: most ingredient portions one `buy_ingredients` command may buy. */
+  maxIngredientPurchase: 500,
+
+  // --- Equipment ------------------------------------------------------------
+  /** pin: full condition of a station. 0 = broken (unusable until repaired). */
+  equipmentConditionMax: 100,
 
   // --- Empire / campaign ----------------------------------------------------
   secondLocation: {

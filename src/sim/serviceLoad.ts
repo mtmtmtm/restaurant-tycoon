@@ -8,6 +8,7 @@
  * Pure: no DOM, render, or UI imports.
  */
 
+import { BALANCE } from '../config/balance';
 import type { StationKind } from '../config/catalog';
 import type { EmpireState, RestaurantState } from '../empire/types';
 import { assertValidGrid, isTile } from './grid';
@@ -88,9 +89,12 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
   }
   if (!isRecord(r.stations)) return fail(`restaurant ${id} stations is not an object`);
   for (const [sid, s] of Object.entries(r.stations)) {
+    if (isRecord(s)) s.condition ??= BALANCE.equipmentConditionMax;
     if (
       !isRecord(s) || s.id !== sid || !STATION_KINDS.has(String(s.kind)) || !Number.isInteger(s.slots) || (s.slots as number) < 1
       || (s.interactionTile !== undefined && !isTile(s.interactionTile))
+      || typeof s.condition !== 'number' || !Number.isFinite(s.condition)
+      || s.condition < 0 || s.condition > BALANCE.equipmentConditionMax
     ) {
       fail(`restaurant ${id} station ${sid} is invalid`);
     }

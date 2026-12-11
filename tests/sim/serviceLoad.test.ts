@@ -100,7 +100,7 @@ describe('GameSim.load: service state must match board and restaurant', () => {
     );
     const saved: LoadableSimState = sim.serialize();
     delete saved.service;
-    const other = GameSim.newGame({ seed: 5 });
+    const other = GameSim.newGame({ seed: 5, layout: 'empty' });
     other.load(saved);
     expect(other.service).toEqual(createServiceState());
     expect(activeRestaurant(other).inventory.cleanPlates).toBe(BALANCE.startingPlates);
@@ -121,7 +121,7 @@ describe('GameSim.load: service state must match board and restaurant', () => {
           if (victim) cancelForPartyLeave(sim, victim.id);
         }
         if (t % 97 === 0) {
-          const copy = GameSim.newGame({ seed: 1 });
+          const copy = GameSim.newGame({ seed: 1, layout: 'empty' });
           copy.load(sim.serialize());
           expect(copy.serialize()).toEqual(sim.serialize());
         }
@@ -134,7 +134,7 @@ describe('GameSim.load: service state must match board and restaurant', () => {
 describe('GameSim.load: service task kind is not proof of service ownership', () => {
   /** An idle game whose board holds bare (role-less) tasks named like service work. */
   function bareServiceNamedTasks(): SimStateJSON {
-    const sim = GameSim.newGame({ seed: 4 });
+    const sim = GameSim.newGame({ seed: 4, layout: 'empty' });
     createTask(sim, { kind: 'cook_order', createdTick: 0 });
     createTask(sim, { kind: 'wash_dishes', createdTick: 0, priority: 2 });
     return sim.serialize();
@@ -166,8 +166,8 @@ describe('GameSim.load: service task kind is not proof of service ownership', ()
     };
     delete legacy.service;
     delete legacy.staff;
-    GameSim.newGame({ seed: 1 }).load(legacy);
-    const current = GameSim.newGame({ seed: 1 });
+    GameSim.newGame({ seed: 1, layout: 'empty' }).load(legacy);
+    const current = GameSim.newGame({ seed: 1, layout: 'empty' });
     current.load(base);
     expect(current.serialize()).toEqual(base);
   });
@@ -178,7 +178,7 @@ describe('GameSim.load: service task kind is not proof of service ownership', ()
     expect(tryClaimTask(sim, id, Object.keys(sim.staff)[0]!, [leaseKey.stationSlot(stations.cooker, 0)])).toBe(true);
     const saved: LoadableSimState = sim.serialize();
     delete saved.service;
-    GameSim.newGame({ seed: 1 }).load(saved);
+    GameSim.newGame({ seed: 1, layout: 'empty' }).load(saved);
   });
 
   it('still rejects a service-named task without a record when service owns it', () => {
@@ -221,7 +221,7 @@ describe('GameSim.load: orders must stay listed by their party', () => {
 
 describe('GameSim.load: legacy restaurant records', () => {
   it('accepts restaurants with only id and name (no cast) and fills in defaults', () => {
-    const base = GameSim.newGame({ seed: 6 }).serialize();
+    const base = GameSim.newGame({ seed: 6, layout: 'empty' }).serialize();
     const rid = base.empire.activeRestaurantId;
     const legacy: LoadableSimState = {
       version: base.version,
@@ -239,7 +239,7 @@ describe('GameSim.load: legacy restaurant records', () => {
         activeRestaurantId: rid,
       },
     };
-    const sim = GameSim.newGame({ seed: 9 });
+    const sim = GameSim.newGame({ seed: 9, layout: 'empty' });
     sim.load(legacy);
     const r = activeRestaurant(sim);
     expect(r).toEqual({ id: rid, name: 'Old Place', inventory: startingInventory(), tables: {}, stations: {}, objects: {} });
@@ -248,13 +248,13 @@ describe('GameSim.load: legacy restaurant records', () => {
     expect(sim.staff).toEqual({});
     expect(sim.service).toEqual(createServiceState());
     // The defaulted shape round-trips as current state.
-    const again = GameSim.newGame({ seed: 1 });
+    const again = GameSim.newGame({ seed: 1, layout: 'empty' });
     again.load(sim.serialize());
     expect(again.serialize()).toEqual(sim.serialize());
   });
 
   it('rejects a restaurant with a malformed inventory, keeping the current sim', () => {
-    const base = GameSim.newGame({ seed: 6 }).serialize();
+    const base = GameSim.newGame({ seed: 6, layout: 'empty' }).serialize();
     const rid = base.empire.activeRestaurantId;
     const bad = structuredClone(base);
     (bad.empire.restaurants[rid]!.inventory as unknown as Record<string, unknown>).cleanPlates = -1;

@@ -197,7 +197,7 @@ describe('random cancel property', () => {
 
 describe('GameSim integration', () => {
   it('keeps the board on sim state and round-trips it through serialize/load', () => {
-    const sim = GameSim.newGame({ seed: 5 });
+    const sim = GameSim.newGame({ seed: 5, layout: 'empty' });
     const id = createTask(sim, { kind: 'cook', createdTick: 0 });
     expect(tryClaimTask(sim, id, 'staff_1', [stove])).toBe(true);
     assertLeaseInvariants(sim);
@@ -205,7 +205,7 @@ describe('GameSim integration', () => {
     const saved = sim.serialize();
     expect(saved.board.leases[stove]).toBe(id);
 
-    const other = GameSim.newGame({ seed: 9 });
+    const other = GameSim.newGame({ seed: 9, layout: 'empty' });
     other.load(saved);
     assertLeaseInvariants(other);
     expect(holderOf(other.board, stove)).toBe(id);

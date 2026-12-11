@@ -18,6 +18,8 @@
 import { ROLES, type RoleId } from '../config/recipes';
 import { acquireAll, areAllFree, hasOwn, parseLeaseKey, releaseAll, type LeaseKey, type LeaseMap, type TaskId } from './leases';
 import type { EntityId, EntityMap, Tile } from './types';
+import type { EmpireState } from '../empire/types';
+import { touchesBrokenStation } from './wear';
 
 export type { TaskId } from './leases';
 
@@ -135,7 +137,8 @@ export function activeTaskOf(board: TaskBoardState, staffId: EntityId): TaskId |
 /**
  * Claims an open task for `staffId` and every key in `leaseKeys`, or changes
  * nothing. Fails if the task is missing or not open, the staff member already
- * holds a live task, or any key is held. Throws (before changing anything) if
+ * holds a live task, any key is held, or (when the host has an empire) a
+ * key is a slot of a broken station on the active restaurant. Throws (before changing anything) if
  * a key is not canonical, i.e. not built by `leaseKey.*`.
  */
 export function tryClaimTask(
@@ -152,6 +155,9 @@ export function tryClaimTask(
 
   const keys = [...new Set(leaseKeys)];
   if (!areAllFree(board.leases, keys)) return false;
+  // Broken equipment is unusable: no claim may include one of its slots.
+  const empire = (sim as Partial<{ empire: EmpireState }>).empire;
+  if (empire && touchesBrokenStation(empire, keys)) return false;
 
   acquireAll(board.leases, keys, taskId);
   task.leaseKeys = keys;

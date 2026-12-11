@@ -122,7 +122,8 @@ function vacateTable(sim: ServiceHost, party: Party, done: boolean): void {
   }
 }
 
-function payAndLeave(sim: ServiceHost, party: Party): void {
+/** Eating party pays for every served order and leaves (table left dirty if plates remain). */
+export function payAndLeave(sim: ServiceHost, party: Party): void {
   let served = 0;
   let revenue = 0;
   for (const id of party.orderIds) {

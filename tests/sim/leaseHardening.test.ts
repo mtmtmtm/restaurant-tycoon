@@ -24,7 +24,7 @@ function host(): TaskBoardHost {
 
 /** A saved state whose board holds `stove1` under its alias spelling. */
 function savedWithAliasedLease(): SimStateJSON {
-  const sim = GameSim.newGame({ seed: 3 });
+  const sim = GameSim.newGame({ seed: 3, layout: 'empty' });
   const id = createTask(sim, { kind: 'cook', createdTick: 0 });
   expect(tryClaimTask(sim, id, 'staff_1', [stove1])).toBe(true);
   const saved = sim.serialize();
@@ -85,14 +85,14 @@ describe('canonical lease keys', () => {
 describe('GameSim.load board validation', () => {
   it('refuses a board with an aliased lease, so the slot cannot be double-claimed', () => {
     const saved = savedWithAliasedLease();
-    const other = GameSim.newGame({ seed: 9 });
+    const other = GameSim.newGame({ seed: 9, layout: 'empty' });
     const before = other.serialize();
     expect(() => other.load(saved)).toThrow(/non-canonical/);
     expect(other.serialize()).toEqual(before); // failed load leaves state alone
   });
 
   it('refuses malformed boards', () => {
-    const base = GameSim.newGame({ seed: 1 });
+    const base = GameSim.newGame({ seed: 1, layout: 'empty' });
     createTask(base, { kind: 'cook', createdTick: 0 });
     const good = base.serialize();
     const cases: Array<(s: SimStateJSON) => void> = [
@@ -108,17 +108,17 @@ describe('GameSim.load board validation', () => {
     for (const mutate of cases) {
       const s = structuredClone(good);
       mutate(s);
-      expect(() => GameSim.newGame({ seed: 2 }).load(s)).toThrow();
+      expect(() => GameSim.newGame({ seed: 2, layout: 'empty' }).load(s)).toThrow();
     }
     expect(() => assertValidTaskBoard(good.board)).not.toThrow();
   });
 
   it('loads the earlier version-1 shape (no board) with an empty, usable board', () => {
-    const prior: LoadableSimState = GameSim.newGame({ seed: 4 }).serialize();
+    const prior: LoadableSimState = GameSim.newGame({ seed: 4, layout: 'empty' }).serialize();
     delete prior.board;
     expect(prior.version).toBe(1);
 
-    const sim = GameSim.newGame({ seed: 8 });
+    const sim = GameSim.newGame({ seed: 8, layout: 'empty' });
     sim.load(prior);
     expect(sim.board).toEqual(createTaskBoard());
     const id = createTask(sim, { kind: 'cook', createdTick: 0 });

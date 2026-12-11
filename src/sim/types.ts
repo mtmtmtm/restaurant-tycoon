@@ -4,6 +4,8 @@
 
 import type { RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
+import type { DayLedger, DaySummary } from './economy';
+import type { DayClock, DaySchedule } from './schedule';
 import type { IdState } from './ids';
 import type { ServiceState } from './service';
 import type { LoadableRestaurantState } from './serviceLoad';
@@ -56,6 +58,19 @@ export interface SimStateJSON {
   staff: EntityMap<StaffMember>;
   /** In-flight parties, orders, work timers and pass contents. */
   service: ServiceState;
+  /** Player's opening hours for the next day opened (set in prep). */
+  schedule: DaySchedule;
+  /**
+   * Running day's clock and arrival plan: set by `open_day`, cleared at
+   * summary. `null` during prep / summary. A service phase with `null` is an
+   * unscheduled day (no arrivals, never closes on its own; tests and
+   * `close_day`).
+   */
+  dayClock: DayClock | null;
+  /** Costs booked since this day's prep began. */
+  ledger: DayLedger;
+  /** The most recent end-of-day report (kept through the next prep). */
+  lastSummary: DaySummary | null;
 }
 
 /** Empire as an earlier save may hold it: restaurants may lack service fields. */
@@ -72,18 +87,33 @@ export type LoadableEmpireState = Omit<EmpireState, 'restaurants'> & {
  * holding service leases); otherwise the load is rejected. Bare board tasks
  * merely named like service work (e.g. `cook_order`) still load.
  */
-export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service' | 'empire'> & {
+export type LoadableSimState = Omit<
+  SimStateJSON,
+  'board' | 'staff' | 'service' | 'empire' | 'schedule' | 'dayClock' | 'ledger' | 'lastSummary'
+> & {
   empire: LoadableEmpireState;
   board?: TaskBoardState;
   staff?: EntityMap<StaffMember>;
   service?: ServiceState;
+  /** Missing → default schedule. */
+  schedule?: DaySchedule;
+  /**
+   * Missing → none in prep / summary; during service / closing, a clock that
+   * started at the save's tick with no further arrivals (so the day still
+   * closes). Explicit `null` keeps an unscheduled day.
+   */
+  dayClock?: DayClock | null;
+  /** Missing → a fresh ledger. */
+  ledger?: DayLedger;
+  lastSummary?: DaySummary | null;
 };
 
 export interface NewGameOptions {
   seed: number;
   /**
-   * `empty` (default): no floor, no staff (tests register what they need).
-   * `starter`: the prebuilt starter floor plus the chef / waiter / cleaner trio.
+   * `starter` (default): the prebuilt starter floor plus the chef / waiter /
+   * cleaner trio, so a new game is playable straight away.
+   * `empty`: no floor, no staff (tests register what they need).
    */
   layout?: 'empty' | 'starter';
 }

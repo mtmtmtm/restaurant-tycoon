@@ -62,7 +62,7 @@ describe('starter restaurant', () => {
     expect(staff).toEqual(sim.staff);
     expect(restaurant).not.toHaveProperty('staff');
 
-    const resumed = GameSim.newGame({ seed: 9 });
+    const resumed = GameSim.newGame({ seed: 9, layout: 'empty' });
     resumed.load(sim.serialize());
     expect(resumed.serialize()).toEqual(sim.serialize());
     expect(validateLayout(resumed)).toEqual({ ok: true });
@@ -73,7 +73,7 @@ describe('starter restaurant', () => {
     expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
     spawnParty(sim, { size: 2 });
     sim.step(200);
-    const resumed = GameSim.newGame({ seed: 9 });
+    const resumed = GameSim.newGame({ seed: 9, layout: 'empty' });
     resumed.load(sim.serialize());
     expect(resumed.serialize()).toEqual(sim.serialize());
   });
@@ -195,7 +195,7 @@ describe('layout validation', () => {
     const r = save.empire.restaurants[save.empire.activeRestaurantId]!;
     const cooker = Object.values(r.objects).find((o) => o.kind === 'cooker')!;
     r.stations[cooker.serviceId!]!.interactionTile = { x: 0, y: 4 }; // divider wall
-    const target = GameSim.newGame({ seed: 2 });
+    const target = GameSim.newGame({ seed: 2, layout: 'empty' });
     const before = target.serialize();
     expect(() => target.load(save)).toThrow(/service tile 0,4 is not one of its interaction tiles/);
     expect(target.serialize()).toEqual(before);
@@ -212,9 +212,9 @@ describe('layout validation', () => {
   });
 
   it('still loads legacy registry records that no placed object links to', () => {
-    const sim = GameSim.newGame({ seed: 5 });
+    const sim = GameSim.newGame({ seed: 5, layout: 'empty' });
     registerStation(sim, 'cooker', { x: 40, y: 40 });
-    const resumed = GameSim.newGame({ seed: 6 });
+    const resumed = GameSim.newGame({ seed: 6, layout: 'empty' });
     resumed.load(sim.serialize());
     expect(resumed.serialize()).toEqual(sim.serialize());
   });

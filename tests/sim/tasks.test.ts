@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addStaff, assignAvailableStaff } from '../../src/sim/agents';
 import { DAY_TICK_PHASES } from '../../src/sim/dayLoop';
 import { GameSim } from '../../src/sim/GameSim';
+import { enterUnscheduledService } from './serviceFixture';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { holderOf, leaseKey } from '../../src/sim/leases';
 import {
@@ -132,7 +133,7 @@ describe('staff assignment and reassignment', () => {
 
   it('names assign_staff in the day-tick order and runs it from step', () => {
     expect([...DAY_TICK_PHASES]).toEqual(['arrivals', 'task_progress', 'movement', 'assign_staff', 'economy']);
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1, layout: 'empty' }));
     const waiter = addStaff(sim, 'waiter');
     const taskId = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
     sim.step();
@@ -142,7 +143,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('does not let two waiters claim the same seat task', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const a = addStaff(sim, 'waiter');
     const b = addStaff(sim, 'waiter');
     const taskId = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
@@ -157,7 +158,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('reassign moves a seat lease to the other waiter without two owners', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const a = addStaff(sim, 'waiter');
     const b = addStaff(sim, 'waiter');
     const taskId = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
@@ -178,7 +179,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('reassigns a busy waiter onto another busy waiter order without double owners', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const a = addStaff(sim, 'waiter');
     const b = addStaff(sim, 'waiter');
     const orderA = leaseKey.order('order_a');
@@ -216,7 +217,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('releases the previous lease, then claims the new task', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const waiter = addStaff(sim, 'waiter');
     const order = leaseKey.order('order_1');
     const first = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
@@ -234,7 +235,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('moves a waiter onto a task that needs the lease they already hold', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const waiter = addStaff(sim, 'waiter');
     const first = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
     const second = createTask(sim, { kind: 'clear', createdTick: 4, role: 'waiter', requiredLeaseKeys: [seat] });
@@ -250,7 +251,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('keeps the current lease when the target is blocked', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const waiter = addStaff(sim, 'waiter');
     const order = leaseKey.order('order_1');
     const mine = createTask(sim, { kind: 'deliver', createdTick: 0, role: 'waiter', requiredLeaseKeys: [order] });
@@ -279,7 +280,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('does not steal across roles', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const chef = addStaff(sim, 'chef');
     const waiter = addStaff(sim, 'waiter');
     const taskId = createTask(sim, { kind: 'seat_party', createdTick: 0, role: 'waiter', requiredLeaseKeys: [seat] });
@@ -292,7 +293,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('assigns higher priority first, then the older task', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const waiter = addStaff(sim, 'waiter');
     const older = createTask(sim, { kind: 'take_order', createdTick: 1, priority: 0, role: 'waiter' });
     const newer = createTask(sim, { kind: 'seat_party', createdTick: 9, priority: 0, role: 'waiter' });
@@ -307,7 +308,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('breaks equal priority by createdTick, not insertion order', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const waiter = addStaff(sim, 'waiter');
     const newer = createTask(sim, { kind: 'x', createdTick: 9, priority: 1, role: 'waiter' });
     const older = createTask(sim, { kind: 'x', createdTick: 1, priority: 1, role: 'waiter' });
@@ -317,7 +318,7 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('rejects a cashier hire and bad reassign or priority commands', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     expect(() => addStaff(sim, 'cashier')).toThrow(/cashier is not spawned/);
     expect(sim.staff).toEqual({});
     const waiter = addStaff(sim, 'waiter');
@@ -354,16 +355,16 @@ describe('staff assignment and reassignment', () => {
   });
 
   it('loads a save with no staff map and rejects an unknown role', () => {
-    const saved = GameSim.newGame({ seed: 4 }).serialize();
+    const saved = GameSim.newGame({ seed: 4, layout: 'empty' }).serialize();
     delete (saved as Partial<typeof saved>).staff;
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     sim.load(saved);
     expect(sim.staff).toEqual({});
     expect(addStaff(sim, 'cleaner')).toBe('staff_1');
 
-    const bad = GameSim.newGame({ seed: 2 }).serialize();
+    const bad = GameSim.newGame({ seed: 2, layout: 'empty' }).serialize();
     (bad.staff as Record<string, { id: string; role: string }>).staff_9 = { id: 'staff_9', role: 'host' };
-    const other = GameSim.newGame({ seed: 3 });
+    const other = GameSim.newGame({ seed: 3, layout: 'empty' });
     const untouched = other.serialize();
     expect(() => other.load(bad)).toThrow(/staff/);
     expect(other.serialize()).toEqual(untouched);

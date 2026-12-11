@@ -87,15 +87,15 @@ function stableHash(value: unknown): string {
 
 describe('GameSim determinism', () => {
   it('is deterministic for identical seeds', () => {
-    const a = GameSim.newGame({ seed: 42 });
-    const b = GameSim.newGame({ seed: 42 });
+    const a = GameSim.newGame({ seed: 42, layout: 'empty' });
+    const b = GameSim.newGame({ seed: 42, layout: 'empty' });
     a.step(100); b.step(100);
     expect(stableHash(a.serialize())).toBe(stableHash(b.serialize()));
   });
 
   it('stays deterministic when noop commands are interleaved', () => {
     const run = () => {
-      const sim = GameSim.newGame({ seed: 7 });
+      const sim = GameSim.newGame({ seed: 7, layout: 'empty' });
       for (let i = 0; i < 50; i++) {
         expect(sim.dispatch({ type: 'noop' })).toEqual({ ok: true });
         sim.step(2);
@@ -106,15 +106,15 @@ describe('GameSim determinism', () => {
   });
 
   it('records different seeds in serialized state', () => {
-    const a = GameSim.newGame({ seed: 1 });
-    const b = GameSim.newGame({ seed: 2 });
+    const a = GameSim.newGame({ seed: 1, layout: 'empty' });
+    const b = GameSim.newGame({ seed: 2, layout: 'empty' });
     expect(stableHash(a.serialize())).not.toBe(stableHash(b.serialize()));
   });
 });
 
 describe('GameSim shell', () => {
   it('starts in prep with empire cash/rep/level from BALANCE', () => {
-    const snap = GameSim.newGame({ seed: 42 }).getSnapshot();
+    const snap = GameSim.newGame({ seed: 42, layout: 'empty' }).getSnapshot();
     expect(snap.tick).toBe(0);
     expect(snap.day).toBe(1);
     expect(snap.phase).toBe('prep');
@@ -127,7 +127,7 @@ describe('GameSim shell', () => {
   });
 
   it('step advances only the tick counter', () => {
-    const sim = GameSim.newGame({ seed: 42 });
+    const sim = GameSim.newGame({ seed: 42, layout: 'empty' });
     const before = sim.serialize();
     sim.step();
     sim.step(9);
@@ -137,7 +137,7 @@ describe('GameSim shell', () => {
   });
 
   it('rejects invalid tick counts', () => {
-    const sim = GameSim.newGame({ seed: 42 });
+    const sim = GameSim.newGame({ seed: 42, layout: 'empty' });
     expect(() => sim.step(-1)).toThrow();
     expect(() => sim.step(1.5)).toThrow();
     sim.step(0);
@@ -145,21 +145,21 @@ describe('GameSim shell', () => {
   });
 
   it('rejects unknown commands with a reason', () => {
-    const sim = GameSim.newGame({ seed: 42 });
+    const sim = GameSim.newGame({ seed: 42, layout: 'empty' });
     const res = sim.dispatch({ type: 'bogus' } as unknown as SimCommand);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toMatch(/bogus/);
   });
 
   it('serialize returns a detached copy and load round-trips', () => {
-    const a = GameSim.newGame({ seed: 99 });
+    const a = GameSim.newGame({ seed: 99, layout: 'empty' });
     a.step(25);
     const saved = a.serialize();
     saved.empire.cash = -1; // mutating the copy must not affect the sim
     expect(a.getSnapshot().empire.cash).toBe(BALANCE.startingCash);
 
     const clean = a.serialize();
-    const b = GameSim.newGame({ seed: 1 });
+    const b = GameSim.newGame({ seed: 1, layout: 'empty' });
     b.load(clean);
     expect(stableHash(b.serialize())).toBe(stableHash(clean));
     a.step(40); b.step(40);
@@ -167,13 +167,13 @@ describe('GameSim shell', () => {
   });
 
   it('load rejects an unsupported version', () => {
-    const sim = GameSim.newGame({ seed: 1 });
+    const sim = GameSim.newGame({ seed: 1, layout: 'empty' });
     const bad = { ...sim.serialize(), version: 999 } as unknown as SimStateJSON;
     expect(() => sim.load(bad)).toThrow(/version/);
   });
 
   it('snapshot is detached from sim state', () => {
-    const sim = GameSim.newGame({ seed: 3 });
+    const sim = GameSim.newGame({ seed: 3, layout: 'empty' });
     const snap = sim.getSnapshot();
     sim.step(5);
     expect(snap.tick).toBe(0);

@@ -1,22 +1,177 @@
 /**
- * Economy stub for the service loop: sales and reputation deltas on the
- * shared empire. Debt floor, wages, purchases and level recalculation are
- * Task 9.
+ * Economy: cash, soft debt, reputation, level, demand forecast, wages and the
+ * end-of-day summary.
+ *
+ * Cash rules:
+ * - Discretionary spends (furniture, ingredients, repairs) go through
+ *   `trySpend`, which fails closed when the spend would leave cash below
+ *   `DEBT_BAILOUT_FLOOR`. A refused spend changes nothing; there is no clamp.
+ * - Mandatory charges (end-of-day wages) go through `chargeMandatory` and may
+ *   push cash below the floor: the day always finishes. Below the floor every
+ *   discretionary spend is refused until revenue brings cash back.
+ * - Revenue is applied on pay (`recordSale`); wages once, at closing → summary.
  *
  * Pure: no DOM, render, or UI imports.
  */
 
-import { BALANCE } from '../config/balance';
+import { BALANCE, secondsToTicks } from '../config/balance';
+import type { RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
+import type { EntityMap, StaffMember } from './types';
+
+export const DEBT_BAILOUT_FLOOR: number = BALANCE.debtBailoutFloor;
+
+function isAmount(amount: number): boolean {
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0;
+}
 
 export function recordSale(empire: EmpireState, amount: number): void {
-  if (!Number.isFinite(amount) || amount < 0) throw new RangeError(`recordSale: bad amount ${amount}`);
+  if (!isAmount(amount)) throw new RangeError(`recordSale: bad amount ${amount}`);
   empire.cash += amount;
+}
+
+/**
+ * Whether a discretionary spend of `amount` is allowed: amount is a finite,
+ * non-negative number and `cash - amount >= DEBT_BAILOUT_FLOOR`. Anything
+ * else (bad amount, non-finite cash) is refused.
+ */
+export function canSpend(empire: EmpireState, amount: number): boolean {
+  if (!isAmount(amount) || !Number.isFinite(empire.cash)) return false;
+  return !(empire.cash - amount < DEBT_BAILOUT_FLOOR);
+}
+
+/** Deducts `amount` if `canSpend`; otherwise changes nothing and returns false. */
+export function trySpend(empire: EmpireState, amount: number): boolean {
+  if (!canSpend(empire, amount)) return false;
+  empire.cash -= amount;
+  return true;
+}
+
+/** A charge the player cannot refuse (wages). May take cash below the floor. */
+export function chargeMandatory(empire: EmpireState, amount: number): void {
+  if (!isAmount(amount)) throw new RangeError(`chargeMandatory: bad amount ${amount}`);
+  empire.cash -= amount;
 }
 
 /** Applies a reputation change, clamped to the configured 0–100 range. */
 export function adjustReputation(empire: EmpireState, delta: number): void {
   if (!Number.isFinite(delta)) throw new RangeError(`adjustReputation: bad delta ${delta}`);
-  const next = empire.sharedReputation + delta;
-  empire.sharedReputation = Math.min(BALANCE.reputationMax, Math.max(BALANCE.reputationMin, next));
+  empire.sharedReputation = clampReputation(empire.sharedReputation + delta);
+}
+
+export function clampReputation(rep: number): number {
+  return Math.min(BALANCE.reputationMax, Math.max(BALANCE.reputationMin, rep));
+}
+
+/** Level band containing `rep` (clamped first). */
+export function levelForReputation(rep: number): number {
+  const r = clampReputation(rep);
+  let level: number = BALANCE.levelBands[0].level;
+  for (const band of BALANCE.levelBands) if (r >= band.minReputation) level = band.level;
+  return level;
+}
+
+function demandFactor(rep: number): number {
+  const lo = BALANCE.forecastFactorAtRep0;
+  const hi = BALANCE.forecastFactorAtRep100;
+  return lo + ((hi - lo) * clampReputation(rep)) / BALANCE.reputationMax;
+}
+
+/**
+ * Guests expected over an open window of `windowTicks` at reputation `rep`:
+ * `forecastGuestsAtReferenceRep` at the reference reputation over the default
+ * window, scaled linearly by the demand curve and the window length.
+ */
+export function forecastGuests(rep: number, windowTicks: number = secondsToTicks(BALANCE.defaultOpenWindowSeconds)): number {
+  if (!Number.isFinite(windowTicks) || windowTicks <= 0) return 0;
+  const perDefaultWindow =
+    (BALANCE.forecastGuestsAtReferenceRep * demandFactor(rep)) / demandFactor(BALANCE.forecastReferenceReputation);
+  return Math.max(0, Math.round((perDefaultWindow * windowTicks) / secondsToTicks(BALANCE.defaultOpenWindowSeconds)));
+}
+
+export function wageFor(role: RoleId): number {
+  return BALANCE.wages[role];
+}
+
+/** One day's wages for everyone on staff. */
+export function dailyWages(staff: EntityMap<StaffMember>): number {
+  let total = 0;
+  for (const member of Object.values(staff)) total += wageFor(member.role);
+  return total;
+}
+
+// --- Day ledger and summary ---------------------------------------------------
+
+export type CostCategory = 'wages' | 'ingredients' | 'repairs' | 'furniture';
+
+export const COST_CATEGORIES: readonly CostCategory[] = ['wages', 'ingredients', 'repairs', 'furniture'];
+
+/**
+ * Money spent since this day's prep began (reset when the player moves from
+ * summary to the next prep). Revenue is derived from the day's parties.
+ */
+export interface DayLedger {
+  costs: Record<CostCategory, number>;
+  /** Reputation when the doors opened (set by `open_day`). */
+  reputationAtOpen: number;
+  /** Level when the doors opened. */
+  levelAtOpen: number;
+}
+
+export function createLedger(empire: EmpireState): DayLedger {
+  return {
+    costs: { wages: 0, ingredients: 0, repairs: 0, furniture: 0 },
+    reputationAtOpen: empire.sharedReputation,
+    levelAtOpen: empire.restaurantLevel,
+  };
+}
+
+export interface LedgerHost {
+  readonly empire: EmpireState;
+  readonly ledger: DayLedger;
+}
+
+/** `trySpend` that also books the cost under `category` on success. */
+export function spendFor(host: LedgerHost, amount: number, category: CostCategory): boolean {
+  if (!trySpend(host.empire, amount)) return false;
+  host.ledger.costs[category] += amount;
+  return true;
+}
+
+export interface DaySummary {
+  day: number;
+  arrivedParties: number;
+  arrivedGuests: number;
+  /** Guests whose dish was served and paid for. */
+  servedGuests: number;
+  /** Guests in parties that left without paying. */
+  lostGuests: number;
+  revenue: number;
+  costs: Record<CostCategory, number>;
+  totalCosts: number;
+  /** revenue − totalCosts. */
+  profit: number;
+  /** Served-guest-weighted mean satisfaction (0–1) of paying parties; null if none paid. */
+  avgSatisfaction: number | null;
+  reputationStart: number;
+  reputationEnd: number;
+  reputationDelta: number;
+  levelStart: number;
+  levelEnd: number;
+  /** Cash after wages. */
+  cashEnd: number;
+  /** Cash is below the bailout floor: discretionary spending is blocked. */
+  belowBailoutFloor: boolean;
+}
+
+export function isValidLedger(v: unknown): v is DayLedger {
+  if (typeof v !== 'object' || v === null) return false;
+  const l = v as Partial<DayLedger>;
+  if (typeof l.costs !== 'object' || l.costs === null) return false;
+  const costs = l.costs as Partial<Record<CostCategory, unknown>>;
+  return (
+    COST_CATEGORIES.every((c) => isAmount(costs[c] as number)) &&
+    Number.isFinite(l.reputationAtOpen) &&
+    Number.isInteger(l.levelAtOpen)
+  );
 }
