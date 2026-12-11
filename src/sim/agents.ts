@@ -20,7 +20,7 @@
  */
 
 import { BALANCE } from '../config/balance';
-import type { RoleId } from '../config/recipes';
+import { ROLES, type RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
 import type { CommandResult } from './commands';
 import { canEnter, isTile, isWalkable, releaseActorTile, reserveActorTile, sameTile, tileKey, type GridState } from './grid';
@@ -104,6 +104,7 @@ export function assertValidStaff(staff: unknown, grid?: GridState): asserts staf
       || !isTile(rec.tile) || !isTile(travel.destination) || !Array.isArray(travel.path)
       || !isValidPath(rec.tile, travel.path, travel.destination)
       || typeof travel.blockedTicks !== 'number' || !Number.isSafeInteger(travel.blockedTicks) || travel.blockedTicks < 0
+      || (travel.stepCredit !== undefined && !isStepCredit(travel.stepCredit))
     )) {
       throw new Error(`GameSim.load: staff ${id} has invalid travel`);
     }
@@ -116,6 +117,26 @@ export function assertValidStaff(staff: unknown, grid?: GridState): asserts staf
       }
     }
   }
+}
+
+function isStepCredit(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= BALANCE.tickHz;
+}
+
+/**
+ * Credit a role earns per tick toward the next tile (see `travel.stepCredit`).
+ * Clamped to (0, tickHz]: at most one tile per tick, and never frozen in place.
+ */
+export function walkCreditPerTick(role: StaffRole): number {
+  const speed = ROLES[role].walkSpeed;
+  if (!Number.isFinite(speed) || speed <= 0) return BALANCE.tickHz;
+  return Math.min(speed, BALANCE.tickHz);
+}
+
+/** Fraction (0–1) of the way to the next tile, `alpha` ticks after the snapshot. */
+export function walkProgress(member: Pick<StaffMember, 'role' | 'travel'>, alpha = 0): number {
+  const credit = (member.travel?.stepCredit ?? 0) + alpha * walkCreditPerTick(member.role);
+  return Math.min(1, Math.max(0, credit / BALANCE.tickHz));
 }
 
 function isValidPath(from: Tile, path: unknown[], destination: Tile): boolean {
@@ -222,7 +243,12 @@ export function staffAtDestination(sim: ServiceHost, task: Task): boolean {
   return !!grid && !!staff?.tile && sameTile(staff.tile, task.destination) && isWalkable(grid, staff.tile);
 }
 
-/** Moves each assigned staff member one tile and returns claims the caller must release. */
+/**
+ * Walks each assigned staff member toward their task at their role's
+ * `walkSpeed` (tiles per second at 1×) and returns claims the caller must
+ * release. A step lands once `stepCredit` reaches `tickHz`; a blocked step
+ * keeps its full credit and retries every tick.
+ */
 export function runStaffMovement(sim: ServiceHost): Task[] {
   const grid = activeRestaurant(sim).grid;
   const failed: Task[] = [];
@@ -233,7 +259,7 @@ export function runStaffMovement(sim: ServiceHost): Task[] {
       delete staff.travel;
       continue;
     }
-    const reason = advanceTravel(grid, staff, task.id, task.destination);
+    const reason = advanceTravel(grid, staff, task.id, task.destination, walkCreditPerTick(staff.role));
     if (reason) {
       task.movementWarning = reason;
       delete staff.travel;
@@ -247,7 +273,7 @@ export function runStaffMovement(sim: ServiceHost): Task[] {
 }
 
 function advanceTravel(
-  grid: GridState | undefined, staff: StaffMember, taskId: TaskId, destination: Tile,
+  grid: GridState | undefined, staff: StaffMember, taskId: TaskId, destination: Tile, creditPerTick: number,
 ): MovementWarning | undefined {
   const from = staff.tile;
   if (!grid || !from || !isWalkable(grid, from)) return 'no_path';
@@ -266,12 +292,23 @@ function advanceTravel(
     travel.path = path ?? [];
   }
 
+  // Still crossing the current tile: not blocked, nothing to try yet.
+  const credit = (travel.stepCredit ?? 0) + creditPerTick;
+  if (credit < BALANCE.tickHz) {
+    travel.stepCredit = credit;
+    return;
+  }
+
   const next = travel.path[0];
   if (next && occupyTile(grid, staff, next)) {
     travel.path.shift();
     travel.blockedTicks = 0;
+    // Carry the remainder so speeds that do not divide tickHz keep their pace.
+    travel.stepCredit = credit - BALANCE.tickHz;
     return;
   }
+  // Blocked: hold a full stride and retry every tick.
+  travel.stepCredit = BALANCE.tickHz;
   travel.blockedTicks += 1;
   if (travel.blockedTicks >= BALANCE.stuckTaskTimeoutTicks) return 'stuck';
 }

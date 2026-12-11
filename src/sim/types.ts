@@ -37,6 +37,12 @@ export interface StaffMember {
     destination: Tile;
     path: Tile[];
     blockedTicks: number;
+    /**
+     * Progress toward the next tile, in role `walkSpeed` units: each tick adds
+     * the role's walkSpeed, and a step lands at `BALANCE.tickHz`. Absent = 0
+     * (older saves).
+     */
+    stepCredit?: number;
   };
 }
 

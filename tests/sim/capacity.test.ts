@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BALANCE } from '../../src/config/balance';
 import { addStaff, placeStaff } from '../../src/sim/agents';
 import { GameSim } from '../../src/sim/GameSim';
@@ -15,7 +15,7 @@ import { leaseKey } from '../../src/sim/leases';
 import { spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
 import { createTask } from '../../src/sim/tasks';
-import { enterUnscheduledService, serviceSim, stepUntil } from './serviceFixture';
+import { enterUnscheduledService, serviceSim, stepUntil, walkOneTilePerTick } from './serviceFixture';
 
 describe('grid occupancy', () => {
   it('blocks a third actor and excludes an actor already on the tile', () => {
@@ -89,7 +89,13 @@ describe('grid occupancy', () => {
 
 describe('staff movement', () => {
   const defaultCapacity = BALANCE.tileCapacity;
-  afterEach(() => Object.assign(BALANCE, { tileCapacity: defaultCapacity }));
+  // These cases count exact ticks; walk speed itself is covered below.
+  let restoreWalk: () => void = () => {};
+  beforeEach(() => { restoreWalk = walkOneTilePerTick(); });
+  afterEach(() => {
+    Object.assign(BALANCE, { tileCapacity: defaultCapacity });
+    restoreWalk();
+  });
 
   it('cancels both claims and warns when two staff jam a capacity-one corridor', () => {
     Object.assign(BALANCE, { tileCapacity: 1 });

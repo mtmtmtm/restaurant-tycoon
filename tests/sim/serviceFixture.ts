@@ -3,6 +3,7 @@
  * stations and the given tables registered on the active restaurant.
  */
 import { BALANCE, secondsToTicks } from '../../src/config/balance';
+import { ROLES, type RoleId } from '../../src/config/recipes';
 import type { StationKind } from '../../src/config/catalog';
 import { addStaff } from '../../src/sim/agents';
 import { GameSim } from '../../src/sim/GameSim';
@@ -61,4 +62,18 @@ export function liveOrOpenTasks(sim: GameSim): string[] {
   return Object.values(sim.board.tasks)
     .filter((t) => t.state === 'open' || t.state === 'claimed' || t.state === 'in_progress')
     .map((t) => `${t.id}:${t.kind}:${t.state}`);
+}
+
+/**
+ * Makes every role walk one tile per tick (the pre-walkSpeed pace) so a test
+ * can count movement in exact ticks. Returns a function that restores the
+ * configured speeds; call it in `afterEach`.
+ */
+export function walkOneTilePerTick(): () => void {
+  const roles = ROLES as Record<RoleId, { walkSpeed: number }>;
+  const saved = Object.fromEntries(Object.entries(roles).map(([id, r]) => [id, r.walkSpeed])) as Record<RoleId, number>;
+  for (const role of Object.values(roles)) role.walkSpeed = BALANCE.tickHz;
+  return () => {
+    for (const [id, speed] of Object.entries(saved)) roles[id as RoleId].walkSpeed = speed;
+  };
 }

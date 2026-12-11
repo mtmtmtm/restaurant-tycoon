@@ -92,13 +92,15 @@ describe('starter restaurant', () => {
 });
 
 describe('starter corridors at tile capacity 1', () => {
-  const defaultCapacity = BALANCE.tileCapacity;
-  afterEach(() => Object.assign(BALANCE, { tileCapacity: defaultCapacity }));
+  const defaults = { tileCapacity: BALANCE.tileCapacity, patienceSeconds: BALANCE.patienceSeconds };
+  afterEach(() => Object.assign(BALANCE, defaults));
 
   // Trio only: with two staff of one role, an idle one can park on the
   // other's table interaction tile (movement never steps idle staff aside).
   it('serves a 2-top and a 4-top with the trio and no stuck or unreachable staff', () => {
-    Object.assign(BALANCE, { tileCapacity: 1 });
+    // At real walk speed one chef cannot plate six dishes inside the default
+    // patience; this case is about corridors, so the guests wait it out.
+    Object.assign(BALANCE, { tileCapacity: 1, patienceSeconds: 600 });
     const sim = starterSim(3);
     expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
     const parties = [2, 4].map((size) => spawnParty(sim, { size }));
