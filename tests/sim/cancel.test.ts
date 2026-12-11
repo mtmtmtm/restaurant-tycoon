@@ -185,5 +185,7 @@ describe('cancelForPartyLeave', () => {
       const served = Object.values(sim.service.orders).filter((o) => o.status === 'served').length;
       expect(used).toBeGreaterThanOrEqual(served);
     }
-  });
+    // 5 seeds × ~4k ticks with full invariant checks every tick; finished tasks
+    // stay on the board until summary, so this runs near 5s under suite load.
+  }, 30_000);
 });

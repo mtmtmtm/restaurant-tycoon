@@ -57,10 +57,123 @@ service.
 Reset view clears pan and returns zoom to the fitted floor. A short press
 selects or places; a longer move pans. The camera angle stays fixed.
 
-The floor is still the isometric view: cream dining tiles, sea-glass kitchen
-tiles, box furniture, and chibi staff in teal vests. Guests wear berry
-sweaters. An amber bar over a waiting party shrinks until they are served or
-they leave.
+The floor is the isometric view: cream dining tiles, sea-glass kitchen
+tiles, box furniture, and chibi staff in teal vests. Staff walk at their
+role's pace (chefs and cleaners 2 tiles per second, waiters 2.5, at 1×).
+Guests wear berry sweaters. An amber bar over a waiting party shrinks until
+they are served or they leave.
+
+## Controls at a glance
+
+| Where    | Input                                  | Action                                  |
+| -------- | -------------------------------------- | --------------------------------------- |
+| Title    | Continue / New game                    | Load the save, or start over            |
+| Prep     | Pick a tool, tap a floor tile          | Inspect, place, move, rotate, remove    |
+| Prep     | Prepare panel buttons                  | Staff, stock, repairs, hours, locations |
+| Prep     | Open day                               | Start service                           |
+| Service  | Space                                  | Pause / resume                          |
+| Service  | 1 / 2 / 3                              | 1× / 2× / 4×                            |
+| Service  | Tap a tile, then Reassign / priority   | Inspect and direct staff                |
+| Service  | Close doors                            | Stop arrivals early                     |
+| Summary  | Next day                               | Back to prep                            |
+| Any      | Drag (mouse or one finger)             | Pan                                     |
+| Any      | Wheel or pinch                         | Zoom                                    |
+| Any      | Reset view                             | Re-fit the floor                        |
+
+Keyboard shortcuts are ignored while a text field has focus.
+
+## Architecture
+
+```
+            commands                       snapshots (detached copies)
+  React UI ──────────▶  GameSim (src/sim)  ─────────────────────────────▶ React HUD
+ (src/ui)               fixed 20 Hz step                                   Three.js renderer
+     ▲                  pure TypeScript                                    (src/render)
+     │                       │ serialize / load
+     │                       ▼
+     └──────────── persistence (src/persistence): IndexedDB → localStorage → memory
+```
+
+- **`src/sim/`** — the whole game: day loop, parties, orders, task board with
+  leases, staff movement on the grid, economy, wear, invariants. No DOM, React
+  or Three imports. Deterministic from a seed plus a command list.
+- **`src/editor/`, `src/empire/`** — layout commands and validation; shared
+  cash/reputation and the second-location unlock.
+- **`src/config/`** — every balance number (`balance.ts`), the catalog and
+  palette (`catalog.ts`), the dish and staff roles (`recipes.ts`).
+- **`src/ui/`** — React HUD. `useSimBridge` owns the sim, runs the
+  fixed-step clock (`simClock.ts`, capped steps per frame), sends commands and
+  publishes snapshots.
+- **`src/render/`** — imperative Three.js isometric scene. It reads snapshots
+  and interpolates between ticks; it never changes sim state.
+- **`src/persistence/`** — versioned save envelope, migration, validation
+  before replacing a save, autosave. `cloudSyncStub.ts` is the phase-2 seam.
+
+## Art direction
+
+- **Sea Glass Canteen** palette: cream dining floor, sea-glass kitchen tiles,
+  coral seats, airy walls (`SEA_GLASS` in `src/config/catalog.ts`).
+- **P · Service Uniform** characters: Q-version / chibi people, larger than the
+  furniture. Staff wear a teal vest, cream sleeves and a coral bow tie; guests
+  wear berry sweaters, so staff and guests read apart at a glance
+  (`SERVICE_UNIFORM`).
+- Furniture is still box placeholders; the plan is pixel sprites on quads.
+  The reference boards are `art-style-samples-codex-chibi.html` (option P) and
+  the other `art-style-samples*.html` files in the repo root.
+
+## Assumptions and limitations
+
+- One dish (House Special) and one restaurant type. Cashier is a data hook
+  only: it cannot be hired and gets no AI. Sushi belt and the other restaurant
+  types are deferred.
+- Local saves only, one save slot per browser. Google sign-in and cloud sync
+  are deferred (`cloudSyncStub.ts` is a no-op that never touches the network).
+- You play one restaurant's day at a time. A second location unlocks at level
+  3 and 80 shared reputation, for 500 (paying it may not take cash below the
+  debt floor). Cash and reputation are shared between sites.
+- Soft debt: wages always get paid and can push cash below the bailout floor
+  (−200). Below it, furniture, stock, repairs and the unlock are refused until
+  revenue brings cash back. There is no game-over screen.
+- Layout edits, stock, repairs, hours and the unlock happen in prep only, not
+  during service.
+- Idle staff stand where they finished and do not step aside; at tile
+  capacity 1 they can block a corridor until the stuck watchdog (15 s)
+  requeues the job.
+- The sim runs on the main thread (no Web Worker). No audio.
+- Balance values marked `pin` in `balance.ts` are first guesses. One chef
+  struggles to cook for a full house before guests run out of patience.
+- The production bundle splits three.js (~540 kB minified, ~134 kB gzip)
+  into its own vendor chunk.
+
+## Manual E2E checklist
+
+Run `npm run build && npm run preview` (or `npm run dev`) and check in a
+desktop browser and on a touch device (or device emulation):
+
+1. **New game.** Title shows New game; with no save, no Continue. Start one:
+   the starter floor appears with a chef, a waiter and a cleaner.
+2. **Prep.** Place a chair, rotate it, move it, remove it. Put a piece on a
+   wall or on staff: the refusal lists reasons. Buy 10 portions and see cash
+   drop. Set hours to 120 seconds and apply; the forecast updates.
+3. **Play a day.** Open day. Guests arrive, get seated, order; the chef walks
+   fridge → prep → cooker → pass at walking pace (not zipping); the waiter
+   delivers; parties eat, pay and leave; the cleaner clears and washes.
+   Patience bars shrink. Try Pause, 1×, 2×, 4× with Space and 1/2/3.
+4. **Direct staff.** Tap a station or table with a job, pick a person and a
+   job, Reassign; raise a job's priority.
+5. **Close and summary.** Close doors early; guests inside finish. The summary
+   shows guests, revenue, wages and costs. Next day returns to prep, day + 1.
+6. **Save / continue.** Mid-service, wait a few seconds and reload the tab.
+   Continue resumes the same day and phase from the last autosave (at most
+   10 sim seconds old). New game replaces the save.
+7. **Camera.** Drag to pan, wheel/pinch to zoom, Reset view. A short tap still
+   selects or places; a drag never places.
+8. **Wear.** Over several days stations wear; repair a worn one in prep.
+9. **(Optional) Unlock.** Reach level 3 and 80 reputation, pay 500 to unlock
+   the second location, switch between sites, and play a day at the new one.
+
+The headless suite (`npm test`) covers the sim rules, including a 30-day soak
+(`tests/sim/soak.test.ts`), save migration and the HUD helpers.
 
 ## Configuration
 
@@ -70,5 +183,18 @@ the Sea Glass palette in `src/config/catalog.ts`; the dish and staff roles in
 
 ## Deploy
 
-Static Vite build on Vercel (`vercel.json`): build command `npm run build`,
-output directory `dist`.
+The game is a static site: `npm run build` type-checks and writes `dist/`.
+There is no server, API or environment variable.
+
+**Vercel** (`vercel.json` sets the Vite preset, `npm run build` and `dist`,
+and long-lived caching for the hashed files in `/assets`):
+
+1. Push the repo to GitHub and import it in Vercel, or run `vercel` from the
+   repo root with the Vercel CLI. Vercel detects the settings from
+   `vercel.json`.
+2. Use Node.js 20 or later in the project settings.
+3. Deploy. `vercel --prod` promotes from the CLI.
+
+Any other static host works: upload `dist/` and serve `index.html` at `/`.
+Saves live in the player's browser, per origin, so a new domain starts with no
+save.
