@@ -276,10 +276,20 @@ export class GameSim {
           closingStartedTick: next.phase === 'closing' ? next.tick : null,
         }
         : null;
-    } else if (next.dayClock !== null) {
+    } else if (next.dayClock === null) {
+      // A running day without a clock would never close or time out.
+      if (running) throw new Error(`GameSim.load: dayClock missing in ${String(next.phase)}`);
+    } else {
       if (!running) throw new Error(`GameSim.load: dayClock present in ${String(next.phase)}`);
       const problem = dayClockProblem(next.dayClock);
       if (problem) throw new Error(`GameSim.load: ${problem}`);
+      if (next.phase === 'service' && next.dayClock.closingStartedTick !== null) {
+        throw new Error('GameSim.load: dayClock.closingStartedTick set during service');
+      }
+      // Closing with no start time could never time out: closing starts now.
+      if (next.phase === 'closing' && next.dayClock.closingStartedTick === null) {
+        next.dayClock.closingStartedTick = next.tick;
+      }
     }
     if (typeof next.empire !== 'object' || next.empire === null) throw new Error('GameSim.load: empire is invalid');
     if (next.ledger === undefined) next.ledger = createLedger(next.empire as EmpireState);

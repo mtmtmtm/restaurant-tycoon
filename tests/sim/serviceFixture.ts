@@ -2,6 +2,7 @@
  * Shared setup for service-pipeline tests: a sim with staff, the six kitchen
  * stations and the given tables registered on the active restaurant.
  */
+import { BALANCE, secondsToTicks } from '../../src/config/balance';
 import type { StationKind } from '../../src/config/catalog';
 import { addStaff } from '../../src/sim/agents';
 import { GameSim } from '../../src/sim/GameSim';
@@ -29,13 +30,19 @@ export function serviceSim(
 }
 
 /**
- * Puts a prep sim into an unscheduled service day (no planned arrivals, no
- * automatic close) without layout validation, so pipeline tests can drive
- * parties by hand on a gridless restaurant. Goes through `load`, so the state
- * is still validated.
+ * Puts a prep sim into a service day with no planned arrivals and the longest
+ * allowed window, without layout validation, so pipeline tests can drive
+ * parties by hand on a gridless restaurant. The clock is valid, so the day
+ * still closes on schedule. Goes through `load`, so the state is validated.
  */
 export function enterUnscheduledService(sim: GameSim): GameSim {
-  sim.load({ ...sim.serialize(), phase: 'service', dayClock: null });
+  const state = sim.serialize();
+  const schedule = { openTick: 0, closeTick: secondsToTicks(BALANCE.maxOpenWindowSeconds) };
+  sim.load({
+    ...state,
+    phase: 'service',
+    dayClock: { openedAtTick: state.tick, schedule, arrivals: [], nextArrival: 0, closingStartedTick: null },
+  });
   return sim;
 }
 

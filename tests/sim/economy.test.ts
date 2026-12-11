@@ -329,4 +329,25 @@ describe('legacy saves without day-cycle fields', () => {
     expect(() => target.load({ ...base, schedule: { openTick: 5, closeTick: 1 } })).toThrow(/closeTick/);
     expect(target.serialize()).toEqual(before);
   });
+
+  it('rejects a running day without a clock and repairs a closing clock with no start', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    sim.dispatch({ type: 'open_day' });
+    sim.step(10);
+    const running = sim.serialize();
+    const target = GameSim.newGame({ seed: 3 });
+    const before = target.serialize();
+    expect(() => target.load({ ...running, dayClock: null })).toThrow(/dayClock missing/);
+    expect(() => target.load({ ...running, phase: 'closing', dayClock: null })).toThrow(/dayClock missing/);
+    expect(() =>
+      target.load({ ...running, dayClock: { ...running.dayClock!, closingStartedTick: running.tick } }),
+    ).toThrow(/closingStartedTick/);
+    expect(target.serialize()).toEqual(before);
+
+    // Closing without a start time: closing starts at load, so the timeout still fires.
+    target.load({ ...running, phase: 'closing', dayClock: { ...running.dayClock!, closingStartedTick: null } });
+    expect(target.serialize().dayClock!.closingStartedTick).toBe(running.tick);
+    target.step(secondsToTicks(BALANCE.closingMaxSeconds) + 1);
+    expect(target.phase).toBe('summary');
+  });
 });
