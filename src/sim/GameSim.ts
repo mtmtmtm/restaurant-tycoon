@@ -9,9 +9,10 @@ import { BALANCE } from '../config/balance';
 import type { CommandResult, SimCommand } from './commands';
 import { createIdState, nextId } from './ids';
 import { createRng, type Rng } from './rng';
+import { assertValidTaskBoard } from './invariants';
 import { createTaskBoard, type TaskBoardState } from './tasks';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
-import { SIM_STATE_VERSION, type NewGameOptions, type SimStateJSON } from './types';
+import { SIM_STATE_VERSION, type LoadableSimState, type NewGameOptions, type SimStateJSON } from './types';
 
 export class GameSim {
   private state: SimStateJSON;
@@ -85,11 +86,19 @@ export class GameSim {
     return cloneJSON(this.state);
   }
 
-  load(state: SimStateJSON): void {
+  /**
+   * Replaces the state. Accepts the current shape and the earlier version-1
+   * shape without `board` (it gets an empty board). A board that is present
+   * is validated first; a bad one throws and leaves the current state alone.
+   */
+  load(state: LoadableSimState): void {
     if (state.version !== SIM_STATE_VERSION) {
       throw new Error(`GameSim.load: unsupported state version ${String(state.version)}`);
     }
-    this.state = cloneJSON(state);
+    const next = cloneJSON(state);
+    if (next.board === undefined) next.board = createTaskBoard();
+    else assertValidTaskBoard(next.board);
+    this.state = next as SimStateJSON;
     this.rng.setState(this.state.rngState);
   }
 }

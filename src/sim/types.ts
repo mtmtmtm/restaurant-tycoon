@@ -34,6 +34,12 @@ export interface SimStateJSON {
   board: TaskBoardState;
 }
 
+/**
+ * What `GameSim.load` accepts: the current state, or the version-1 shape from
+ * before the task board existed (no `board`; loaded with an empty board).
+ */
+export type LoadableSimState = Omit<SimStateJSON, 'board'> & { board?: TaskBoardState };
+
 export interface NewGameOptions {
   seed: number;
 }

@@ -14,7 +14,7 @@
  * Pure: no DOM, render, or UI imports.
  */
 
-import { acquireAll, areAllFree, releaseAll, type LeaseKey, type LeaseMap, type TaskId } from './leases';
+import { acquireAll, areAllFree, hasOwn, parseLeaseKey, releaseAll, type LeaseKey, type LeaseMap, type TaskId } from './leases';
 import type { EntityId, EntityMap } from './types';
 
 export type { TaskId } from './leases';
@@ -77,6 +77,14 @@ export function createTask(sim: TaskBoardHost, spec: NewTask): TaskId {
   return id;
 }
 
+/**
+ * The task stored under `taskId`, or undefined. Only own entries count, so ids
+ * such as `constructor` or `__proto__` are unknown, never inherited values.
+ */
+export function getTask(board: TaskBoardState, taskId: TaskId): Task | undefined {
+  return hasOwn(board.tasks, taskId) ? board.tasks[taskId] : undefined;
+}
+
 /** The live task a staff member holds, if any. */
 export function activeTaskOf(board: TaskBoardState, staffId: EntityId): TaskId | undefined {
   for (const t of Object.values(board.tasks)) {
@@ -88,7 +96,8 @@ export function activeTaskOf(board: TaskBoardState, staffId: EntityId): TaskId |
 /**
  * Claims an open task for `staffId` and every key in `leaseKeys`, or changes
  * nothing. Fails if the task is missing or not open, the staff member already
- * holds a live task, or any key is held.
+ * holds a live task, or any key is held. Throws (before changing anything) if
+ * a key is not canonical, i.e. not built by `leaseKey.*`.
  */
 export function tryClaimTask(
   sim: TaskBoardHost,
@@ -97,7 +106,8 @@ export function tryClaimTask(
   leaseKeys: readonly LeaseKey[],
 ): boolean {
   const board = sim.board;
-  const task = board.tasks[taskId];
+  for (const k of leaseKeys) parseLeaseKey(k);
+  const task = getTask(board, taskId);
   if (!task || task.state !== 'open') return false;
   if (activeTaskOf(board, staffId) !== undefined) return false;
 
@@ -117,7 +127,7 @@ export function tryClaimTask(
  * no-op, so this is safe to call more than once.
  */
 export function releaseByTask(sim: TaskBoardHost, taskId: TaskId): void {
-  const task = sim.board.tasks[taskId];
+  const task = getTask(sim.board, taskId);
   if (!task) return;
   releaseAll(sim.board.leases, task.leaseKeys, taskId);
   task.leaseKeys = [];
@@ -126,14 +136,14 @@ export function releaseByTask(sim: TaskBoardHost, taskId: TaskId): void {
 }
 
 export function startTask(sim: TaskBoardHost, taskId: TaskId): boolean {
-  const task = sim.board.tasks[taskId];
+  const task = getTask(sim.board, taskId);
   if (!task || task.state !== 'claimed') return false;
   task.state = 'in_progress';
   return true;
 }
 
 export function completeTask(sim: TaskBoardHost, taskId: TaskId): boolean {
-  const task = sim.board.tasks[taskId];
+  const task = getTask(sim.board, taskId);
   if (!task || task.state !== 'in_progress') return false;
   releaseByTask(sim, taskId);
   task.state = 'done';
@@ -141,7 +151,7 @@ export function completeTask(sim: TaskBoardHost, taskId: TaskId): boolean {
 }
 
 export function cancelTask(sim: TaskBoardHost, taskId: TaskId): boolean {
-  const task = sim.board.tasks[taskId];
+  const task = getTask(sim.board, taskId);
   if (!task || task.state === 'done' || task.state === 'cancelled') return false;
   releaseByTask(sim, taskId);
   task.state = 'cancelled';
