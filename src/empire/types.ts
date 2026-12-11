@@ -3,12 +3,19 @@
  * the active restaurant runs a service day. Pure data, no DOM/render imports.
  */
 
+import type { Inventory, StationState, TableState } from '../sim/service';
 import type { EntityId, EntityMap } from '../sim/types';
 
-/** Per-site state. Layout, staff, inventory and stats are added by later tasks. */
+/** Per-site state. Layout, staff and stats are added by later tasks. */
 export interface RestaurantState {
   id: EntityId;
   name: string;
+  /** Ingredients and plates; never negative. */
+  inventory: Inventory;
+  /** Service registry of tables (Task 8 builds it from the layout). */
+  tables: EntityMap<TableState>;
+  /** Service registry of kitchen/cleaning stations. */
+  stations: EntityMap<StationState>;
 }
 
 export interface EmpireState {

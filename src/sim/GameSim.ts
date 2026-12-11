@@ -13,6 +13,8 @@ import { runDayTick } from './dayLoop';
 import { createIdState, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
+import { assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
+import type { EmpireState, RestaurantState } from '../empire/types';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
 import { createTaskBoard, type TaskBoardState } from './tasks';
 import {
@@ -26,12 +28,12 @@ import {
 
 export class GameSim {
   private state: SimStateJSON;
-  private rng: Rng;
+  private stream: Rng;
 
   private constructor(state: SimStateJSON) {
     this.state = state;
-    this.rng = createRng(0);
-    this.rng.setState(state.rngState);
+    this.stream = createRng(0);
+    this.stream.setState(state.rngState);
   }
 
   static newGame({ seed }: NewGameOptions): GameSim {
@@ -50,11 +52,20 @@ export class GameSim {
         cash: BALANCE.startingCash,
         sharedReputation: BALANCE.startingReputation,
         restaurantLevel: BALANCE.startingLevel,
-        restaurants: { [restaurantId]: { id: restaurantId, name: 'Restaurant 1' } },
+        restaurants: {
+          [restaurantId]: {
+            id: restaurantId,
+            name: 'Restaurant 1',
+            inventory: startingInventory(),
+            tables: {},
+            stations: {},
+          },
+        },
         activeRestaurantId: restaurantId,
       },
       board: createTaskBoard(),
       staff: {},
+      service: createServiceState(),
     });
   }
 
@@ -74,6 +85,25 @@ export class GameSim {
     return this.state.staff;
   }
 
+  /** Live service state (parties, orders, work timers). Sim-internal. */
+  get service(): ServiceState {
+    return this.state.service;
+  }
+
+  /** Live empire (cash, reputation, restaurants). Sim-internal; UI reads snapshots. */
+  get empire(): EmpireState {
+    return this.state.empire;
+  }
+
+  get tick(): number {
+    return this.state.tick;
+  }
+
+  /** Seeded stream; its state is written back into the save on `serialize`. */
+  get rng(): Rng {
+    return this.stream;
+  }
+
   /** Id counters, so sim systems can mint ids that survive save/load. */
   get ids(): IdState {
     return this.state.ids;
@@ -83,10 +113,10 @@ export class GameSim {
     if (!Number.isInteger(nTicks) || nTicks < 0) {
       throw new RangeError(`GameSim.step: nTicks must be a non-negative integer, got ${nTicks}`);
     }
-    for (let i = 0; i < nTicks; i++) this.tick();
+    for (let i = 0; i < nTicks; i++) this.advanceOneTick();
   }
 
-  private tick(): void {
+  private advanceOneTick(): void {
     this.state.tick += 1;
     runDayTick(this);
   }
@@ -111,7 +141,7 @@ export class GameSim {
   }
 
   serialize(): SimStateJSON {
-    this.state.rngState = this.rng.getState();
+    this.state.rngState = this.stream.getState();
     return cloneJSON(this.state);
   }
 
@@ -130,7 +160,14 @@ export class GameSim {
     else assertValidTaskBoard(next.board);
     if (next.staff === undefined) next.staff = {};
     assertValidStaff(next.staff);
+    if (next.service === undefined) next.service = createServiceState();
+    else assertValidService(next.service);
+    for (const r of Object.values(next.empire.restaurants) as Partial<RestaurantState>[]) {
+      r.inventory ??= startingInventory();
+      r.tables ??= {};
+      r.stations ??= {};
+    }
     this.state = next as SimStateJSON;
-    this.rng.setState(this.state.rngState);
+    this.stream.setState(this.state.rngState);
   }
 }

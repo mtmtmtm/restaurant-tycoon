@@ -33,7 +33,13 @@ export function createRng(seed: number): Rng {
       if (!Number.isInteger(min) || !Number.isInteger(max) || max < min) {
         throw new RangeError(`rng.int: invalid range [${min}, ${max}]`);
       }
-      return min + Math.floor(rng.next() * (max - min + 1));
+      const span = max - min + 1;
+      if (span > 4294967296) throw new RangeError(`rng.int: span ${span} exceeds 2^32`);
+      // Rejection sampling: drop draws from the uneven tail so every value is equally likely.
+      const limit = 4294967296 - (4294967296 % span);
+      let x = nextUint32();
+      while (x >= limit) x = nextUint32();
+      return min + (x % span);
     },
     fork: () => createRng(nextUint32()),
     getState: () => state,

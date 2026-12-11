@@ -5,6 +5,7 @@
 import type { RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
 import type { IdState } from './ids';
+import type { ServiceState } from './service';
 import type { TaskBoardState } from './tasks';
 
 export type SimPhase = 'prep' | 'service' | 'closing' | 'summary';
@@ -44,15 +45,19 @@ export interface SimStateJSON {
   board: TaskBoardState;
   /** Hired staff. Empty until someone calls `addStaff` (starter trio is a later task). */
   staff: EntityMap<StaffMember>;
+  /** In-flight parties, orders, work timers and pass contents. */
+  service: ServiceState;
 }
 
 /**
  * What `GameSim.load` accepts: the current state, or an earlier version-1
- * shape missing `board` and/or `staff` (each missing map is loaded empty).
+ * shape missing `board`, `staff` and/or `service` (each loaded empty), whose
+ * restaurants may lack `inventory` (starting stock), `tables` or `stations`.
  */
-export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff'> & {
+export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service'> & {
   board?: TaskBoardState;
   staff?: EntityMap<StaffMember>;
+  service?: ServiceState;
 };
 
 export interface NewGameOptions {

@@ -61,6 +61,21 @@ export const BALANCE = {
   /** spec: party size range. */
   partySizeMin: 1,
   partySizeMax: 4,
+  /**
+   * pin: satisfaction curve. Food served within `satisfactionFullSeconds` of
+   * arrival scores 1; it falls linearly to 0 at `patienceSeconds`.
+   */
+  satisfactionFullSeconds: 30,
+
+  // --- Service work timers (sim seconds at 1×; pin until playtest) ----------
+  /** Movement is Task 7: until then each job is a fixed timer at its station. */
+  serviceSeconds: {
+    seatParty: 1,
+    takeOrder: 2,
+    deliver: 1,
+    clearTable: 2,
+    washDishes: 3,
+  },
 
   // --- Reputation & levels --------------------------------------------------
   /** spec: reputation change on successful serve + pay. */

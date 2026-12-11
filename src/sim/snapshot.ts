@@ -3,6 +3,7 @@
  */
 
 import type { EmpireState } from '../empire/types';
+import type { ServiceState } from './service';
 import type { SimPhase, SimStateJSON } from './types';
 
 export interface SimSnapshot {
@@ -11,6 +12,8 @@ export interface SimSnapshot {
   readonly day: number;
   readonly phase: SimPhase;
   readonly empire: Readonly<EmpireState>;
+  /** Parties, orders, pass contents (detached). */
+  readonly service: Readonly<ServiceState>;
 }
 
 export function buildSnapshot(state: SimStateJSON, tickHz: number): SimSnapshot {
@@ -20,6 +23,7 @@ export function buildSnapshot(state: SimStateJSON, tickHz: number): SimSnapshot 
     day: state.day,
     phase: state.phase,
     empire: cloneJSON(state.empire),
+    service: cloneJSON(state.service),
   };
 }
 

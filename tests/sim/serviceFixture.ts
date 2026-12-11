@@ -1,0 +1,45 @@
+/**
+ * Shared setup for service-pipeline tests: a sim with staff, the six kitchen
+ * stations and the given tables registered on the active restaurant.
+ */
+import type { StationKind } from '../../src/config/catalog';
+import { addStaff } from '../../src/sim/agents';
+import { GameSim } from '../../src/sim/GameSim';
+import { registerStation, registerTable } from '../../src/sim/service';
+import type { EntityId } from '../../src/sim/types';
+
+export interface ServiceFixture {
+  sim: GameSim;
+  stations: Record<StationKind, EntityId>;
+  tables: EntityId[];
+}
+
+export function serviceSim(
+  opts: { seed?: number; chefs?: number; waiters?: number; cleaners?: number; tables?: number[] } = {},
+): ServiceFixture {
+  const sim = GameSim.newGame({ seed: opts.seed ?? 1 });
+  for (let i = 0; i < (opts.chefs ?? 1); i++) addStaff(sim, 'chef');
+  for (let i = 0; i < (opts.waiters ?? 1); i++) addStaff(sim, 'waiter');
+  for (let i = 0; i < (opts.cleaners ?? 1); i++) addStaff(sim, 'cleaner');
+  const kinds: StationKind[] = ['fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin'];
+  const stations = Object.fromEntries(kinds.map((k) => [k, registerStation(sim, k)])) as Record<StationKind, EntityId>;
+  const tables = (opts.tables ?? [2]).map((n) => registerTable(sim, n));
+  return { sim, stations, tables };
+}
+
+/** Steps one tick at a time until `done()` is true; throws after `max` ticks. */
+export function stepUntil(sim: GameSim, done: () => boolean, max = 6000, onTick?: () => void): number {
+  for (let i = 0; i < max; i++) {
+    if (done()) return i;
+    sim.step();
+    onTick?.();
+  }
+  if (done()) return max;
+  throw new Error(`stepUntil: condition not reached within ${max} ticks`);
+}
+
+export function liveOrOpenTasks(sim: GameSim): string[] {
+  return Object.values(sim.board.tasks)
+    .filter((t) => t.state === 'open' || t.state === 'claimed' || t.state === 'in_progress')
+    .map((t) => `${t.id}:${t.kind}:${t.state}`);
+}

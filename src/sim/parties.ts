@@ -1,0 +1,185 @@
+/**
+ * Guest parties: arrival, seating, patience, eating, paying and leaving.
+ *
+ *   queued ─seat claim─▶ seating ─seat_party─▶ ordering ─take_order─▶
+ *   waiting_food ─all served─▶ eating ─eat timer─▶ paid
+ *   any of queued…waiting_food ─patience─▶ left (cancelForPartyLeave)
+ *
+ * Seating is atomic: a party claims seats 0…size-1 at one free, clean table
+ * through an `occupy_table` task owned by the party itself (no role, so staff
+ * never pick it up), or stays queued. Smallest fitting table first; a party
+ * that fits nowhere does not block smaller parties behind it.
+ *
+ * Patience runs from arrival until the last order is served. Success pays the
+ * dish price and `repOnSuccess` per guest; an impatient leave costs
+ * `repOnImpatientLeave` once per party.
+ *
+ * Pure: no DOM, render, or UI imports.
+ */
+
+import { BALANCE, secondsToTicks } from '../config/balance';
+import { RECIPES } from '../config/recipes';
+import { adjustReputation, recordSale } from './economy';
+import { nextId } from './ids';
+import { areAllFree, hasOwn, leaseKey, type LeaseKey } from './leases';
+import { cancelServiceTask, discardOrder } from './orders';
+import { activeRestaurant, compareIds, sortedValues, type Party, type ServiceHost, type TableState } from './service';
+import { completeTask, createTask, startTask, tryClaimTask } from './tasks';
+import type { EntityId } from './types';
+
+const ACTIVE: ReadonlySet<Party['status']> = new Set(['queued', 'seating', 'ordering', 'waiting_food']);
+
+/** Adds a party to the queue. Size is drawn from the sim rng (1–4) unless given. */
+export function spawnParty(sim: ServiceHost, opts: { size?: number } = {}): EntityId {
+  const { partySizeMin, partySizeMax } = BALANCE;
+  const size = opts.size ?? sim.rng.int(partySizeMin, partySizeMax);
+  if (!Number.isInteger(size) || size < partySizeMin || size > partySizeMax) {
+    throw new RangeError(`spawnParty: size must be ${partySizeMin}–${partySizeMax}, got ${size}`);
+  }
+  const id = nextId(sim.ids, 'party');
+  sim.service.parties[id] = {
+    id,
+    size,
+    status: 'queued',
+    arrivedTick: sim.tick,
+    tableId: null,
+    occupyTaskId: null,
+    taskId: null,
+    orderIds: [],
+    servedTick: null,
+    eatUntilTick: null,
+    satisfaction: null,
+    leftTick: null,
+  };
+  sim.service.queue.push(id);
+  return id;
+}
+
+function seatKeys(table: TableState, size: number): LeaseKey[] {
+  return Array.from({ length: size }, (_, i) => leaseKey.tableSeat(table.id, i));
+}
+
+function tableFor(sim: ServiceHost, size: number): TableState | undefined {
+  const candidates = Object.values(activeRestaurant(sim).tables).filter(
+    (t) =>
+      t.seatCount >= size &&
+      t.partyId === null &&
+      !t.dirty &&
+      t.plates === 0 &&
+      areAllFree(sim.board.leases, seatKeys(t, t.seatCount)),
+  );
+  candidates.sort((a, b) => a.seatCount - b.seatCount || compareIds(a.id, b.id));
+  return candidates[0];
+}
+
+/** Seats queued parties in arrival order wherever a whole table is free. */
+export function seatQueuedParties(sim: ServiceHost): void {
+  const stillQueued: EntityId[] = [];
+  for (const partyId of sim.service.queue) {
+    const party = hasOwn(sim.service.parties, partyId) ? sim.service.parties[partyId] : undefined;
+    if (!party || party.status !== 'queued') continue;
+    const table = tableFor(sim, party.size);
+    if (!table) {
+      stillQueued.push(partyId);
+      continue;
+    }
+    const keys = seatKeys(table, party.size);
+    const taskId = createTask(sim, { kind: 'occupy_table', createdTick: sim.tick });
+    if (!tryClaimTask(sim, taskId, party.id, keys)) {
+      // Unreachable after the free check; never leave a half-claimed table.
+      cancelServiceTask(sim, taskId);
+      stillQueued.push(partyId);
+      continue;
+    }
+    startTask(sim, taskId);
+    table.partyId = party.id;
+    party.tableId = table.id;
+    party.occupyTaskId = taskId;
+    party.status = 'seating';
+  }
+  sim.service.queue = stillQueued;
+}
+
+function satisfactionFor(waitTicks: number): number {
+  const full = BALANCE.satisfactionFullSeconds;
+  const span = BALANCE.patienceSeconds - full;
+  const waited = waitTicks / BALANCE.tickHz;
+  if (span <= 0) return waited <= full ? 1 : 0;
+  return Math.min(1, Math.max(0, 1 - (waited - full) / span));
+}
+
+/** Frees the seats; the table is dirty if any plates were left on it. */
+function vacateTable(sim: ServiceHost, party: Party, done: boolean): void {
+  if (party.occupyTaskId !== null) {
+    if (done) completeTask(sim, party.occupyTaskId);
+    else cancelServiceTask(sim, party.occupyTaskId);
+  }
+  const tables = activeRestaurant(sim).tables;
+  const table = party.tableId !== null && hasOwn(tables, party.tableId) ? tables[party.tableId] : undefined;
+  if (table && table.partyId === party.id) {
+    table.partyId = null;
+    if (table.plates > 0) table.dirty = true;
+  }
+}
+
+function payAndLeave(sim: ServiceHost, party: Party): void {
+  let served = 0;
+  let revenue = 0;
+  for (const id of party.orderIds) {
+    const order = sim.service.orders[id];
+    if (order?.status !== 'served') continue;
+    served += 1;
+    revenue += RECIPES[order.dish].sellPrice;
+  }
+  recordSale(sim.empire, revenue);
+  adjustReputation(sim.empire, BALANCE.repOnSuccess * served);
+  vacateTable(sim, party, true);
+  party.status = 'paid';
+  party.leftTick = sim.tick;
+}
+
+/**
+ * Party leaves without paying: reputation −2 (once), every unserved order is
+ * discarded (tasks cancelled so stove/pass/order leases free, reserved
+ * ingredients written off, pass food binned, plates to the dish stack), the
+ * party's waiter task and seats are released, and a table with plates on it is
+ * left dirty for clearing. Paid or already-left parties are a no-op.
+ */
+export function cancelForPartyLeave(sim: ServiceHost, partyId: EntityId): void {
+  const party = hasOwn(sim.service.parties, partyId) ? sim.service.parties[partyId] : undefined;
+  if (!party || party.status === 'paid' || party.status === 'left') return;
+  adjustReputation(sim.empire, BALANCE.repOnImpatientLeave);
+  sim.service.queue = sim.service.queue.filter((id) => id !== partyId);
+  cancelServiceTask(sim, party.taskId);
+  party.taskId = null;
+  for (const id of party.orderIds) {
+    const order = sim.service.orders[id];
+    if (order) discardOrder(sim, order);
+  }
+  vacateTable(sim, party, false);
+  party.status = 'left';
+  party.leftTick = sim.tick;
+}
+
+/** Patience, served → eating, and eating → pay; then seats the queue. */
+export function updateParties(sim: ServiceHost): void {
+  const patienceTicks = secondsToTicks(BALANCE.patienceSeconds);
+  for (const party of sortedValues(sim.service.parties)) {
+    if (party.status === 'waiting_food') {
+      const orders = party.orderIds.map((id) => sim.service.orders[id]);
+      if (orders.length > 0 && orders.every((o) => o?.status === 'served')) {
+        party.servedTick = sim.tick;
+        party.satisfaction = satisfactionFor(sim.tick - party.arrivedTick);
+        party.eatUntilTick = sim.tick + secondsToTicks(BALANCE.eatSeconds);
+        party.status = 'eating';
+        continue;
+      }
+    }
+    if (ACTIVE.has(party.status) && sim.tick - party.arrivedTick >= patienceTicks) {
+      cancelForPartyLeave(sim, party.id);
+    } else if (party.status === 'eating' && party.eatUntilTick !== null && sim.tick >= party.eatUntilTick) {
+      payAndLeave(sim, party);
+    }
+  }
+  seatQueuedParties(sim);
+}
