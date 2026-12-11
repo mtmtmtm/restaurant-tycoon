@@ -281,7 +281,7 @@ describe('cloud sync stub', () => {
     expect(cloud.enabled).toBe(false);
     expect(await cloud.status()).toEqual({ state: 'disabled' });
     expect(await cloud.pull()).toBeNull();
-    expect(await cloud.push({ format: SAVE_FORMAT, saveVersion: SAVE_VERSION, savedAt: 0, sim: GameSim.newGame({ seed: 1 }).serialize() }))
+    expect(await cloud.push({ format: SAVE_FORMAT, saveVersion: SAVE_VERSION, savedAt: 0, generation: 0, sim: GameSim.newGame({ seed: 1 }).serialize() }))
       .toEqual({ ok: false, reason: 'cloud sync is not available' });
   });
 });

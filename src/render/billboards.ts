@@ -6,9 +6,10 @@ import { BALANCE } from '../config/balance';
 import type { RoleId } from '../config/recipes';
 import type { RestaurantState } from '../empire/types';
 import { staffRenderPosition } from '../sim/agents';
+import { tileKey } from '../sim/grid';
+import { guestId } from '../sim/guestOccupancy';
 import type { SimSnapshot } from '../sim/snapshot';
 import { SEA_GLASS, SERVICE_UNIFORM } from './palette';
-import type { RestaurantScene } from './sceneObjects';
 
 type Character = RoleId | 'guest';
 
@@ -107,38 +108,33 @@ export class Billboards {
   private barCount = 0;
 
   sync(
-    snapshot: SimSnapshot, site: Readonly<RestaurantState> | undefined, layout: RestaurantScene,
+    snapshot: SimSnapshot, site: Readonly<RestaurantState> | undefined,
     camera: OrthographicCamera, alpha: number,
   ): void {
     this.personCount = 0;
     this.barCount = 0;
-    if (site?.grid) {
+    const grid = site?.grid;
+    if (grid) {
       for (const member of Object.values(snapshot.staff)) {
         const at = staffRenderPosition(member, alpha);
         if (!at) continue;
         this.person(member.role, at.x + 0.5, 0.02, at.y + 0.5, 1.31);
       }
 
-      const positionsInQueue = new Map(snapshot.service.queue.map((id, i) => [id, i]));
       for (const party of Object.values(snapshot.service.parties)) {
-        if (party.status === 'paid' || party.status === 'left') continue;
-        const table = party.tableId === null ? undefined : layout.tables.get(party.tableId);
+        const tiles = party.guestTiles ?? [];
+        const lead = tiles[0];
+        if (!lead) continue;
+        const seated = party.tableId !== null;
         const patience = 1 - (snapshot.tick + alpha - party.arrivedTick) / (BALANCE.patienceSeconds * snapshot.tickHz);
-        const waiting = party.servedTick === null && party.status !== 'eating' && patience > 0;
-        if (table) {
-          for (const seat of table.seats.slice(0, party.size)) {
-            const { x, y, z } = layout.seatPosition(table.root, seat);
-            this.person('guest', x, y, z, 0.99);
-          }
-          const { x, z } = table.root.position;
-          if (waiting) this.bar(camera, x, 2.05, z, patience);
-        } else {
-          const tile = party.tableId === null
-            ? layout.queueTiles[positionsInQueue.get(party.id) ?? -1]
-            : site.tables[party.tableId]?.interactionTile;
-          if (!tile) continue;
-          this.person('guest', tile.x + 0.5, 0.02, tile.y + 0.5, 1.16);
-          if (waiting) this.bar(camera, tile.x + 0.5, 1.58, tile.y + 0.5, patience);
+        tiles.forEach((tile, index) => {
+          const actors = grid.actorsByTile[tileKey(tile)] ?? [];
+          const slot = actors.indexOf(guestId(party.id, index));
+          const offset = actors.length > 1 ? (slot - (actors.length - 1) / 2) * (0.6 / (actors.length - 1)) : 0;
+          this.person('guest', tile.x + 0.5 + offset, seated ? 0.16 : 0.02, tile.y + 0.5, seated ? 0.99 : 1.16);
+        });
+        if (party.servedTick === null && party.status !== 'eating' && patience > 0) {
+          this.bar(camera, lead.x + 0.5, 1.58, lead.y + 0.5, patience);
         }
       }
     }

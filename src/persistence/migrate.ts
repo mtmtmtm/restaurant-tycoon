@@ -77,11 +77,14 @@ export function migrateSave(raw: unknown): SaveEnvelope {
     version = 1;
   }
   // (future: if (version === 1) { current = fromV1(current); version = 2; } ...)
-  const { savedAt } = current;
+  const { savedAt, generation = 0 } = current;
   if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) {
     throw new SaveRejectedError(`invalid savedAt ${JSON.stringify(savedAt)}`);
   }
-  return createEnvelope(normalizeSim(current.sim), savedAt);
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) {
+    throw new SaveRejectedError(`invalid save generation ${JSON.stringify(generation)}`);
+  }
+  return createEnvelope(normalizeSim(current.sim), savedAt, generation);
 }
 
 /** Stored text → the current envelope, or `SaveRejectedError`. */

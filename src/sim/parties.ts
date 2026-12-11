@@ -20,6 +20,7 @@
 import { BALANCE, secondsToTicks } from '../config/balance';
 import { RECIPES } from '../config/recipes';
 import { adjustReputation, recordSale } from './economy';
+import { placeGuestQueue, planGuestSeats, setGuestTiles } from './guestOccupancy';
 import { nextId } from './ids';
 import { areAllFree, hasOwn, leaseKey, type LeaseKey } from './leases';
 import { cancelServiceTask, discardOrder } from './orders';
@@ -50,6 +51,7 @@ export function spawnParty(sim: ServiceHost, opts: { size?: number } = {}): Enti
     eatUntilTick: null,
     satisfaction: null,
     leftTick: null,
+    guestTiles: [],
   };
   sim.service.queue.push(id);
   return id;
@@ -59,8 +61,10 @@ function seatKeys(table: TableState, size: number): LeaseKey[] {
   return Array.from({ length: size }, (_, i) => leaseKey.tableSeat(table.id, i));
 }
 
-function tableFor(sim: ServiceHost, size: number): TableState | undefined {
-  const candidates = Object.values(activeRestaurant(sim).tables).filter(
+function tableFor(sim: ServiceHost, party: Party) {
+  const site = activeRestaurant(sim);
+  const { size } = party;
+  const candidates = Object.values(site.tables).filter(
     (t) =>
       t.seatCount >= size &&
       t.partyId === null &&
@@ -69,7 +73,10 @@ function tableFor(sim: ServiceHost, size: number): TableState | undefined {
       areAllFree(sim.board.leases, seatKeys(t, t.seatCount)),
   );
   candidates.sort((a, b) => a.seatCount - b.seatCount || compareIds(a.id, b.id));
-  return candidates[0];
+  for (const table of candidates) {
+    const tiles = planGuestSeats(site, party, table);
+    if (!tiles || tiles.length === size) return { table, tiles };
+  }
 }
 
 /** Seats queued parties in arrival order wherever a whole table is free. */
@@ -78,11 +85,12 @@ export function seatQueuedParties(sim: ServiceHost): void {
   for (const partyId of sim.service.queue) {
     const party = hasOwn(sim.service.parties, partyId) ? sim.service.parties[partyId] : undefined;
     if (!party || party.status !== 'queued') continue;
-    const table = tableFor(sim, party.size);
-    if (!table) {
+    const seating = tableFor(sim, party);
+    if (!seating) {
       stillQueued.push(partyId);
       continue;
     }
+    const { table, tiles } = seating;
     const keys = seatKeys(table, party.size);
     const taskId = createTask(sim, { kind: 'occupy_table', createdTick: sim.tick });
     if (!tryClaimTask(sim, taskId, party.id, keys)) {
@@ -92,12 +100,14 @@ export function seatQueuedParties(sim: ServiceHost): void {
       continue;
     }
     startTask(sim, taskId);
+    setGuestTiles(activeRestaurant(sim).grid, party, tiles ?? []);
     table.partyId = party.id;
     party.tableId = table.id;
     party.occupyTaskId = taskId;
     party.status = 'seating';
   }
   sim.service.queue = stillQueued;
+  placeGuestQueue(activeRestaurant(sim), sim.service);
 }
 
 function satisfactionFor(waitTicks: number): number {
@@ -110,6 +120,7 @@ function satisfactionFor(waitTicks: number): number {
 
 /** Frees the seats; the table is dirty if any plates were left on it. */
 function vacateTable(sim: ServiceHost, party: Party, done: boolean): void {
+  setGuestTiles(activeRestaurant(sim).grid, party, []);
   if (party.occupyTaskId !== null) {
     if (done) completeTask(sim, party.occupyTaskId);
     else cancelServiceTask(sim, party.occupyTaskId);

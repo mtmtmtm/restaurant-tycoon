@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BALANCE } from '../../src/config/balance';
+import { Autosaver } from '../../src/persistence/autosave';
+import { createLocalStore, memoryBackend } from '../../src/persistence/localStore';
 import type { StationKind } from '../../src/config/catalog';
 import { validateLayout } from '../../src/editor/validation';
 import { GameSim } from '../../src/sim/GameSim';
 import { isWalkable, tileKey } from '../../src/sim/grid';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
-import { interactionTilesOf, type PlacedObject } from '../../src/sim/layout';
+import { addObject, interactionTilesOf, type PlacedObject } from '../../src/sim/layout';
 import { spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
 import { registerStation } from '../../src/sim/service';
@@ -118,7 +120,8 @@ describe('layout validation', () => {
     const sim = starterSim();
     const [cooker] = objectsOf(sim, 'cooker');
     const [front] = interactionTilesOf(cooker!);
-    expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: front!, rotation: 0 })).toMatchObject({ ok: true });
+    // Construct the kind of invalid floor a legacy save could contain.
+    expect(addObject(activeRestaurant(sim), sim.ids, 'decor', front!)).toMatchObject({ ok: true });
 
     const result = validateLayout(sim);
     expect(result.ok).toBe(false);
@@ -149,7 +152,7 @@ describe('layout validation', () => {
     const [small] = objectsOf(sim, 'table_small');
     const tiles = interactionTilesOf(small!);
     for (const tile of tiles) {
-      expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: tile, rotation: 0 })).toMatchObject({ ok: true });
+      expect(addObject(activeRestaurant(sim), sim.ids, 'decor', tile)).toMatchObject({ ok: true });
     }
     const result = validateLayout(sim);
     expect(result.ok ? [] : result.reasons).toEqual(
@@ -161,7 +164,7 @@ describe('layout validation', () => {
     const sim = starterSim();
     const small = objectsOf(sim, 'table_small').find((o) => o.origin.x === 5 && o.origin.y === 7)!;
     expect(interactionTilesOf(small)).toEqual([{ x: 4, y: 7 }, { x: 6, y: 7 }]);
-    expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 4, y: 7 }, rotation: 0 })).toMatchObject({ ok: true });
+    expect(addObject(activeRestaurant(sim), sim.ids, 'decor', { x: 4, y: 7 })).toMatchObject({ ok: true });
 
     const open = sim.dispatch({ type: 'open_day' });
     expect(open).toEqual({
@@ -176,13 +179,13 @@ describe('layout validation', () => {
     const sim = starterSim();
     // Seal the doorway and the kitchen-side pass approaches.
     for (const origin of [{ x: 8, y: 4 }, { x: 9, y: 4 }, { x: 4, y: 3 }, { x: 5, y: 3 }]) {
-      expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin, rotation: 0 }), JSON.stringify(origin)).toMatchObject({ ok: true });
+      expect(addObject(activeRestaurant(sim), sim.ids, 'decor', origin), JSON.stringify(origin)).toMatchObject({ ok: true });
     }
     const sealed = validateLayout(sim);
     expect(sealed.ok ? [] : sealed.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^cooker .*unreachable/)]));
 
     // A second entrance on the kitchen side must not stitch the two parts together.
-    expect(sim.dispatch({ type: 'place_object', kind: 'entrance', origin: { x: 0, y: 2 }, rotation: 0 })).toMatchObject({ ok: true });
+    expect(addObject(activeRestaurant(sim), sim.ids, 'entrance', { x: 0, y: 2 })).toMatchObject({ ok: true });
     const open = sim.dispatch({ type: 'open_day' });
     expect(open.ok).toBe(false);
     const reasons = open.ok ? [] : open.reasons!;
@@ -223,6 +226,38 @@ describe('layout validation', () => {
 });
 
 describe('prep editor commands', () => {
+  it('rejects an inaccessible table without charging or autosaving', async () => {
+    const sim = starterSim();
+    const store = createLocalStore(memoryBackend());
+    const saver = new Autosaver(sim, store);
+    await store.saveGame(sim);
+    const before = sim.serialize();
+    const cmd = { type: 'place_object', kind: 'table_small', origin: { x: 0, y: 6 }, rotation: 0 } as const;
+
+    expect(saver.dispatch(cmd)).toMatchObject({ ok: false, reason: expect.stringMatching(/\(-1,6\).*unreachable/) });
+    await saver.flush();
+    expect(sim.serialize()).toEqual(before);
+    expect((await store.loadGame())?.serialize()).toEqual(before);
+  });
+
+  it('allows partial repairs and rejects moves, rotations and decor that block an approach', () => {
+    const sim = starterSim();
+    const [bin] = objectsOf(sim, 'bin');
+    const [cooker] = objectsOf(sim, 'cooker');
+    expect(sim.dispatch({ type: 'remove_object', objectId: bin!.id }).ok).toBe(true);
+    expect(sim.dispatch({ type: 'move_object', objectId: cooker!.id, origin: { x: 0, y: 2 } }).ok).toBe(true);
+    const before = sim.serialize();
+    expect(sim.dispatch({ type: 'rotate_object', objectId: cooker!.id })).toMatchObject({
+      ok: false, reason: expect.stringMatching(/cooker .*unreachable/),
+    });
+    expect(sim.dispatch({ type: 'move_object', objectId: cooker!.id, origin: { x: 2, y: 10 } }).ok).toBe(false);
+    expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 0, y: 3 } })).toMatchObject({
+      ok: false, reason: expect.stringMatching(/cooker .*unreachable/),
+    });
+    expect(sim.serialize()).toEqual(before);
+    expect(sim.dispatch({ type: 'open_day' })).toMatchObject({ ok: false, reasons: ['no bin'] });
+  });
+
   it('rejects every layout and staff edit once service has started', () => {
     const sim = starterSim();
     expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
@@ -307,6 +342,8 @@ describe('prep editor commands', () => {
   it('hires onto a walkable reachable tile and fires releasing the tile', () => {
     const sim = starterSim();
     const r = activeRestaurant(sim);
+    const waiter = Object.values(sim.staff).find((member) => member.role === 'waiter')!;
+    expect(sim.dispatch({ type: 'fire_staff', staffId: waiter.id }).ok).toBe(true);
     const hired = sim.dispatch({ type: 'hire_staff', role: 'waiter' });
     expect(hired.ok).toBe(true);
     const staffId = (hired as { staffId: string }).staffId;

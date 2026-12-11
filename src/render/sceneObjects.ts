@@ -1,7 +1,7 @@
-import { BoxGeometry, Color, Group, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, Vector3 } from 'three';
+import { BoxGeometry, Color, Group, InstancedMesh, Mesh, MeshLambertMaterial, Object3D } from 'three';
 import { CATALOG } from '../config/catalog';
 import type { RestaurantState } from '../empire/types';
-import { isWalkable, tileKey, type GridState } from '../sim/grid';
+import { tileKey, type GridState } from '../sim/grid';
 import { footprintSize, footprintTilesOf, isTableKind, type PlacedObject } from '../sim/layout';
 import type { Tile } from '../sim/types';
 import { SEA_GLASS } from './palette';
@@ -39,8 +39,6 @@ function kitchenTiles(grid: GridState, objects: readonly PlacedObject[]): Uint8A
 /** Lays out static scene meshes once per distinct snapshot layout. */
 export class RestaurantScene {
   readonly root = new Group();
-  readonly tables = new Map<string, { root: Group; seats: readonly Vector3[] }>();
-  readonly queueTiles: Tile[] = [];
   private readonly cube = new BoxGeometry(1, 1, 1);
   private readonly materials = new Map<string, MeshLambertMaterial>();
   private tiles: InstancedMesh | undefined;
@@ -85,25 +83,7 @@ export class RestaurantScene {
     }
     for (const object of objects) this.furniture(object);
 
-    const entrance = objects.find(({ kind }) => kind === 'entrance')?.origin;
-    if (entrance) {
-      this.queueTiles.push(entrance);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          if (zones[y * width + x] === 1 && !grid.furnitureByTile[tileKey({ x, y })] && isWalkable(grid, { x, y })) {
-            this.queueTiles.push({ x, y });
-          }
-        }
-      }
-      const distance = ({ x, y }: Tile) => Math.abs(x - entrance.x) + 2 * Math.abs(y - entrance.y);
-      this.queueTiles.sort((a, b) => distance(a) - distance(b));
-    }
     return true;
-  }
-
-  /** Render positions for seats, derived from the same rotated table as the boxes. */
-  seatPosition(table: Group, seat: Vector3): Vector3 {
-    return table.localToWorld(seat.clone());
   }
 
   dispose(): void {
@@ -117,8 +97,6 @@ export class RestaurantScene {
     this.tiles?.dispose();
     this.tiles = undefined;
     this.root.clear();
-    this.tables.clear();
-    this.queueTiles.length = 0;
   }
 
   private material(color: string): MeshLambertMaterial {
@@ -138,7 +116,7 @@ export class RestaurantScene {
   }
 
   private furniture(object: PlacedObject): void {
-    const { kind, origin, rotation, serviceId } = object;
+    const { kind, origin, rotation } = object;
     const { w, h } = footprintSize(kind, rotation);
     const def = CATALOG[kind];
     const group = new Group();
@@ -150,18 +128,13 @@ export class RestaurantScene {
 
     if (isTableKind(kind)) {
       const tableWidth = def.footprint.w;
-      const seats: Vector3[] = [];
       box(0, 0.43, 0, tableWidth - 0.12, 0.14, 0.59);
-      for (let seat = 0; seat < def.seatCount; seat++) {
-        const x = tableWidth === 1 ? 0 : (seat < 2 ? -0.49 : 0.49);
-        const z = seat % 2 === 0 ? 0.42 : -0.42;
-        box(x, 0.16, z, 0.38, 0.14, 0.25, SEA_GLASS.fabric[0]);
-        seats.push(new Vector3(x, 0.23, z));
+      for (const { dx, dy } of def.interactionTiles) {
+        box(dx - (tableWidth - 1) / 2, 0.09, dy, 0.38, 0.14, 0.25, SEA_GLASS.fabric[0]);
       }
       for (const x of [-tableWidth / 2 + 0.18, tableWidth / 2 - 0.18]) {
         for (const z of [-0.19, 0.19]) box(x, 0.18, z, 0.11, 0.36, 0.11, SEA_GLASS.wood[2]);
       }
-      if (serviceId) this.tables.set(serviceId, { root: group, seats });
       return;
     }
 

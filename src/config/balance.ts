@@ -90,6 +90,11 @@ export const BALANCE = {
     { level: 2, minReputation: 60, maxReputation: 79 },
     { level: 3, minReputation: 80, maxReputation: 100 },
   ] as const satisfies readonly LevelBand[],
+  levelProgression: [
+    { maxStaff: 3, width: 12, height: 11 },
+    { maxStaff: 5, width: 14, height: 12 },
+    { maxStaff: 8, width: 16, height: 13 },
+  ],
 
   // --- Grid & movement ------------------------------------------------------
   /** pin: max actors (staff + guests) per walkable tile. */

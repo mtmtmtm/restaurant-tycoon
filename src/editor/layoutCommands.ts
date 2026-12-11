@@ -18,9 +18,11 @@
  */
 
 import { ROLES } from '../config/recipes';
+import { levelLimits } from '../empire/empire';
+import type { RestaurantState } from '../empire/types';
 import { addStaff, placeStaff } from '../sim/agents';
 import type { CommandResult, LayoutCommand } from '../sim/commands';
-import { canEnter, releaseActorTile, tileKey } from '../sim/grid';
+import { canEnter, isTile, releaseActorTile, tileKey } from '../sim/grid';
 import {
   addObject,
   deleteObject,
@@ -39,6 +41,7 @@ import { hasOwn, parseLeaseKey, type LeaseKey } from '../sim/leases';
 import { activeRestaurant, type ServiceHost } from '../sim/service';
 import { activeTaskOf, isLive, releaseByTask } from '../sim/tasks';
 import type { SimPhase, Tile } from '../sim/types';
+import { validateLayoutEdit } from './validation';
 
 export interface EditorHost extends ServiceHost {
   readonly phase: SimPhase;
@@ -48,17 +51,22 @@ export function applyLayoutCommand(sim: EditorHost, cmd: LayoutCommand): Command
   if (sim.phase !== 'prep') return { ok: false, reason: `${cmd.type} is only allowed in prep` };
   const r = activeRestaurant(sim);
   switch (cmd.type) {
-    case 'place_object':
-      return addObject(r, sim.ids, cmd.kind, cmd.origin, cmd.rotation ?? 0);
+    case 'place_object': {
+      const limit = buildLimit(sim, cmd.origin);
+      if (limit) return limit;
+      return checkedEdit(sim, r, (restaurant, ids) => addObject(restaurant, ids, cmd.kind, cmd.origin, cmd.rotation ?? 0));
+    }
     case 'move_object':
     case 'rotate_object': {
       const obj = getObject(r, cmd.objectId);
       if (!obj) return { ok: false, reason: 'unknown object' };
       if (objectInUse(sim, obj)) return { ok: false, reason: 'object is in use' };
-      if (cmd.type === 'rotate_object') return relocateObject(r, obj.id, obj.origin, ((obj.rotation + 1) % 4) as Rotation);
-      const rotation = cmd.rotation ?? obj.rotation;
+      const origin = cmd.type === 'rotate_object' ? obj.origin : cmd.origin;
+      const rotation = cmd.type === 'rotate_object' ? ((obj.rotation + 1) % 4) as Rotation : cmd.rotation ?? obj.rotation;
+      const limit = cmd.type === 'move_object' ? buildLimit(sim, origin) : undefined;
+      if (limit) return limit;
       if (!isRotation(rotation)) return { ok: false, reason: 'invalid rotation' };
-      return relocateObject(r, obj.id, cmd.origin, rotation);
+      return checkedEdit(sim, r, (restaurant) => relocateObject(restaurant, obj.id, origin, rotation), obj.id);
     }
     case 'remove_object': {
       const obj = getObject(r, cmd.objectId);
@@ -76,6 +84,27 @@ export function applyLayoutCommand(sim: EditorHost, cmd: LayoutCommand): Command
       return { ok: false, reason: `unknown command: ${String((unknown as { type?: string }).type)}` };
     }
   }
+}
+
+function buildLimit(sim: ServiceHost, origin: unknown): CommandResult | undefined {
+  const { restaurantLevel } = sim.empire;
+  const { width, height } = levelLimits(restaurantLevel);
+  if (isTile(origin) && (origin.x < 0 || origin.y < 0 || origin.x >= width || origin.y >= height)) {
+    return { ok: false, reason: `out of bounds for level ${restaurantLevel} (${width} × ${height} buildable tiles)` };
+  }
+}
+
+function checkedEdit(
+  sim: ServiceHost, before: RestaurantState,
+  edit: (restaurant: RestaurantState, ids: ServiceHost['ids']) => CommandResult, objectId?: string,
+): CommandResult {
+  const candidate = structuredClone(before);
+  const result = edit(candidate, structuredClone(sim.ids));
+  if (!result.ok) return result;
+  const obj = candidate.objects[objectId ?? result.objectId!]!;
+  const check = validateLayoutEdit(before, candidate, obj, sim.staff);
+  if (!check.ok) return { ok: false, reason: check.reasons.join('; '), reasons: check.reasons };
+  return edit(before, sim.ids);
 }
 
 function ownerOf(key: string): string | undefined {
@@ -121,6 +150,11 @@ export function spawnTile(sim: ServiceHost): Tile | undefined {
 function hire(sim: ServiceHost, role: unknown): CommandResult {
   if (role !== 'chef' && role !== 'waiter' && role !== 'cleaner') return { ok: false, reason: `${String(role)} is not hireable` };
   if (!ROLES[role].enabled) return { ok: false, reason: `${role} is not hireable` };
+  const { restaurantLevel } = sim.empire;
+  const { maxStaff } = levelLimits(restaurantLevel);
+  if (Object.keys(sim.staff).length >= maxStaff) {
+    return { ok: false, reason: `level ${restaurantLevel} staff limit is ${maxStaff}` };
+  }
   const tile = spawnTile(sim);
   if (!tile) return { ok: false, reason: 'no free tile to place new staff' };
   const staffId = addStaff(sim, role);

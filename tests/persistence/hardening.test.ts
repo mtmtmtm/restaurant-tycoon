@@ -11,6 +11,7 @@ import {
   localStorageBackend,
   memoryBackend,
   openSaveBackend,
+  SaveSupersededError,
   type SaveBackend,
 } from '../../src/persistence/localStore';
 import { parseSave, SaveRejectedError } from '../../src/persistence/migrate';
@@ -180,6 +181,65 @@ describe('IndexedDB failure after startup', () => {
 });
 
 describe('clearSave vs queued autosave', () => {
+  it('keeps a replacement campaign across separate IndexedDB connections', async () => {
+    const { factory, dbs } = trackingFactory();
+    const originalStore = createLocalStore(indexedDbBackend(factory));
+    const replacementStore = createLocalStore(indexedDbBackend(factory));
+    const original = GameSim.newGame({ seed: 7 });
+    const errors: unknown[] = [];
+    const stale = new Autosaver(original, originalStore, { onError: (err) => errors.push(err) });
+    expect(stale.dispatch({ type: 'open_day' }).ok).toBe(true);
+    await stale.flush();
+
+    await replacementStore.clearSave();
+    expect(await originalStore.hasSave()).toBe(false);
+    await originalStore.saveGame(original);
+    expect(await originalStore.hasSave()).toBe(false);
+    const replacement = GameSim.newGame({ seed: 42 });
+    await replacementStore.saveGame(replacement);
+    expect(dbs).toHaveLength(2);
+
+    stale.step(200);
+    await stale.flush();
+    expect(await replacementStore.readSave()).toMatchObject({ generation: 1, sim: { seed: 42 } });
+    expect(stale.lastError).toBeInstanceOf(SaveSupersededError);
+    stale.step(200);
+    await stale.flush();
+    expect(errors).toHaveLength(1);
+    await originalStore.saveGame(original);
+    expect((await replacementStore.readSave())?.sim.seed).toBe(42);
+  });
+
+  it('orders simultaneous New Game commits across connections', async () => {
+    const factory = new IDBFactory();
+    const first = createLocalStore(indexedDbBackend(factory));
+    const second = createLocalStore(indexedDbBackend(factory));
+    const a = GameSim.newGame({ seed: 42 });
+    const b = GameSim.newGame({ seed: 99 });
+    await Promise.all([first.replaceGame(a), second.replaceGame(b)]);
+    const latest = (await first.readSave())!;
+    expect(latest.generation).toBe(2);
+    await Promise.all([first.saveGame(a), second.saveGame(b)]);
+    expect((await first.readSave())?.sim.seed).toBe(latest.sim.seed);
+  });
+
+  it('checks the shared generation when a tab only has localStorage', async () => {
+    const factory = new IDBFactory();
+    const storage = new MemoryStorage();
+    const primary = createLocalStore(await openSaveBackend({ indexedDB: factory, localStorage: storage }), { now: () => 50 });
+    const fallback = createLocalStore(localStorageBackend(storage), { now: () => 100 });
+    const old = GameSim.newGame({ seed: 7 });
+    await fallback.replaceGame(old);
+    await primary.replaceGame(GameSim.newGame({ seed: 42 }));
+    await fallback.saveGame(old);
+    expect(await fallback.hasSave()).toBe(false);
+    expect(await primary.readSave()).toMatchObject({ generation: 2, sim: { seed: 42 } });
+
+    await fallback.replaceGame(GameSim.newGame({ seed: 99 }));
+    await primary.saveGame(GameSim.newGame({ seed: 42 }));
+    expect(await primary.readSave()).toMatchObject({ generation: 3, sim: { seed: 99 } });
+  });
+
   it('a queued autosave does not recreate a cleared save', async () => {
     const store = createLocalStore(memoryBackend());
     const sim = GameSim.newGame({ seed: 3 });

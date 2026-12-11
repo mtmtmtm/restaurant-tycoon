@@ -96,9 +96,8 @@ describe('task 11 fix-4: Continue never deletes the fallback', () => {
     let gets = 0;
     const probe: StorageLike = {
       getItem(key) {
-        gets += 1;
         const value = inner.getItem(key);
-        if (gets === 2) inner.setItem(key, latestText);
+        if (key === SAVE_KEY && ++gets === 2) inner.setItem(key, latestText);
         return value;
       },
       setItem: (key, value) => inner.setItem(key, value),

@@ -225,6 +225,35 @@ describe('set_active_restaurant command', () => {
 });
 
 describe('highest restaurant level (high-water)', () => {
+  it('raises the hire and build limits at summary, preserving the floor and crew after a drop', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const restaurant = activeRestaurant(sim);
+    const originalObjects = structuredClone(restaurant.objects);
+    const place = { type: 'place_object', kind: 'decor', origin: { x: 12, y: 10 } } as const;
+    const hire = { type: 'hire_staff', role: 'waiter' } as const;
+    expect(sim.dispatch(hire)).toMatchObject({ ok: false, reason: expect.stringMatching(/staff limit/i) });
+    expect(sim.dispatch(place).ok).toBe(false);
+
+    expect(sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(10) }).ok).toBe(true);
+    sim.empire.sharedReputation = 70;
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    stepUntil(sim, () => sim.phase === 'summary', 40_000);
+    expect(sim.empire.restaurantLevel).toBe(2);
+    expect(restaurant.grid).toMatchObject({ width: 14, height: 12 });
+    expect(restaurant.objects).toEqual(originalObjects);
+    expect(sim.dispatch({ type: 'next_day' }).ok).toBe(true);
+    expect(sim.dispatch(place).ok).toBe(true);
+    expect(sim.dispatch(hire).ok).toBe(true);
+    expect(sim.dispatch(hire).ok).toBe(true);
+    expect(sim.dispatch(hire).ok).toBe(false);
+
+    recordRestaurantLevel(sim.empire, 1);
+    expect(Object.keys(sim.staff)).toHaveLength(5);
+    expect(restaurant.grid).toMatchObject({ width: 14, height: 12 });
+    expect(sim.dispatch(hire).ok).toBe(false);
+    expect(sim.dispatch({ ...place, origin: { x: 13, y: 10 } }).ok).toBe(false);
+  });
+
   it('starts at the starting level and only rises', () => {
     const sim = GameSim.newGame({ seed: 1 });
     expect(sim.empire.highestRestaurantLevel).toBe(BALANCE.startingLevel);
@@ -259,6 +288,7 @@ describe('highest restaurant level (high-water)', () => {
     const target = GameSim.newGame({ seed: 2 });
     target.load(saved);
     expect(target.empire.highestRestaurantLevel).toBe(2);
+    expect(activeRestaurant(target).grid).toMatchObject({ width: 14, height: 12 });
   });
 
   it('rejects a save with an invalid high-water value', () => {

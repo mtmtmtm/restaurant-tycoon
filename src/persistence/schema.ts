@@ -10,7 +10,7 @@
  *
  * History:
  * - v0 (legacy): the bare `GameSim.serialize()` JSON, no envelope.
- * - v1: `{ format, saveVersion: 1, savedAt, sim }`, `sim` in the current,
+ * - v1: `{ format, saveVersion: 1, savedAt, generation, sim }`, `sim` in the current,
  *   fully normalized shape (what `GameSim.serialize()` returns).
  *
  * Pure: no DOM, React or Three imports.
@@ -30,9 +30,11 @@ export interface SaveEnvelope {
   saveVersion: typeof SAVE_VERSION;
   /** Wall-clock ms when written (0 when unknown, e.g. migrated from v0). Not used by the sim. */
   savedAt: number;
+  /** Campaign generation. Earlier version-1 saves default to generation zero. */
+  generation: number;
   sim: SimStateJSON;
 }
 
-export function createEnvelope(sim: SimStateJSON, savedAt: number): SaveEnvelope {
-  return { format: SAVE_FORMAT, saveVersion: SAVE_VERSION, savedAt, sim };
+export function createEnvelope(sim: SimStateJSON, savedAt: number, generation = 0): SaveEnvelope {
+  return { format: SAVE_FORMAT, saveVersion: SAVE_VERSION, savedAt, generation, sim };
 }

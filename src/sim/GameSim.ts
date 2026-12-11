@@ -13,13 +13,14 @@ import { assertValidStaff, reassignStaff, setTaskPriority } from './agents';
 import type { CommandResult, SimCommand } from './commands';
 import { advanceDayCycle, beginClosing, beginService, startNextDay } from './dayLoop';
 import { canSpend, createLedger, forecastGuests, isValidCosts, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
+import { restoreGuestOccupancy } from './guestOccupancy';
 import { dayClockProblem, defaultSchedule, scheduleProblem, type DaySchedule } from './schedule';
 import { repairStation } from './wear';
 import { advanceCounterPast, createIdState, IdExhaustedError, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
 import { activeRestaurant, assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
-import { normalizeEmpireLevels } from '../empire/empire';
+import { growRestaurantFloor, highestRestaurantLevel, normalizeEmpireLevels } from '../empire/empire';
 import type { EmpireState } from '../empire/types';
 import { canUnlockSecondLocation } from '../empire/unlock';
 import { CATALOG } from '../config/catalog';
@@ -271,6 +272,7 @@ export class GameSim {
     }
     const { restaurant, staff } = built;
     if (!spendFor(this, BALANCE.secondLocation.cost, 'expansion')) throw new Error('unlockRestaurant: spend failed after check');
+    growRestaurantFloor(restaurant, highestRestaurantLevel(this.empire));
     this.empire.restaurants[id] = { ...restaurant, parkedStaff: staff };
     return { ok: true, restaurantId: id };
   }
@@ -386,7 +388,12 @@ export class GameSim {
     if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
       throw new Error('GameSim.load: empire.restaurants is invalid');
     }
-    for (const [id, r] of Object.entries(next.empire.restaurants)) normalizeRestaurant(id, r);
+    const peakLevel = highestRestaurantLevel(next.empire);
+    for (const [id, r] of Object.entries(next.empire.restaurants)) {
+      normalizeRestaurant(id, r);
+      // Earlier saves kept the starter dimensions even after earning a larger floor.
+      if (peakLevel > BALANCE.startingLevel) growRestaurantFloor(r, peakLevel);
+    }
     const candidate = next as SimStateJSON;
     if (typeof candidate.ids !== 'object' || candidate.ids === null
       || typeof candidate.ids.counters !== 'object' || candidate.ids.counters === null) {
@@ -394,6 +401,7 @@ export class GameSim {
     }
     assertLoadableService(candidate);
     assertValidStaff(candidate.staff, activeRestaurant(candidate).grid);
+    restoreGuestOccupancy(activeRestaurant(candidate), candidate.service);
     assertValidParkedStaff(candidate);
     advanceEmpireCounters(candidate);
     this.state = candidate;

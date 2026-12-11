@@ -85,6 +85,8 @@ export interface Party {
   /** 0–1 from service duration vs the config curve, set when food is served. */
   satisfaction: number | null;
   leftTick: number | null;
+  /** Walkable reservations, one per guest currently on the floor. */
+  guestTiles?: Tile[];
 }
 
 export type OrderStatus = 'ordered' | 'preparing' | 'ready' | 'served' | 'cancelled';

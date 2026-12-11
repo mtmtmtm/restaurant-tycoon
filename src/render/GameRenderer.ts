@@ -81,7 +81,7 @@ export class GameRenderer {
       this.iso.fit(grid?.width || 1, grid?.height || 1);
       this.gridSize = grid && { width: grid.width, height: grid.height };
     }
-    surface.actors.sync(snapshot, site, surface.layout, this.iso.camera, MathUtils.clamp(alpha, 0, 1));
+    surface.actors.sync(snapshot, site, this.iso.camera, MathUtils.clamp(alpha, 0, 1));
     this.draw();
   }
 

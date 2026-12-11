@@ -171,12 +171,11 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     void (async () => {
       try {
         const store = await ensureStore();
-        await store.clearSave();
-        if (!alive.current) return;
         const sim = GameSim.newGame({ seed: freshSeed() });
+        await store.replaceGame(sim);
+        if (!alive.current) return;
         const saver = new Autosaver(sim, store, { onError: reportSaveError });
         beginPlaying(sim, saver);
-        saver.saveNow();
       } catch (err) {
         if (!alive.current) return;
         setContinueError(errorMessage(err));

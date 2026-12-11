@@ -16,7 +16,7 @@ import { BALANCE } from '../config/balance';
 import type { CommandResult, SimCommand } from '../sim/commands';
 import type { GameSim } from '../sim/GameSim';
 import type { SimPhase } from '../sim/types';
-import type { LocalStore } from './localStore';
+import { SaveSupersededError, type LocalStore } from './localStore';
 
 export interface AutosaveOptions {
   everyTicks?: number;
@@ -29,6 +29,7 @@ export class Autosaver {
   private lastPhase: SimPhase;
   private lastSavedTick: number;
   private queue: Promise<void> = Promise.resolve();
+  private superseded = false;
   lastError: unknown = null;
 
   constructor(private readonly sim: GameSim, private readonly store: LocalStore, options: AutosaveOptions = {}) {
@@ -45,6 +46,8 @@ export class Autosaver {
   resync(): void {
     this.lastPhase = this.sim.phase;
     this.lastSavedTick = this.sim.tick;
+    this.superseded = false;
+    this.lastError = null;
   }
 
   /** Steps one tick at a time so no phase boundary or cadence tick is skipped. */
@@ -54,6 +57,7 @@ export class Autosaver {
     }
     for (let i = 0; i < nTicks; i++) {
       this.sim.step();
+      if (this.superseded) continue;
       const phase = this.sim.phase;
       if (phase !== this.lastPhase) this.saveNow();
       else if ((phase === 'service' || phase === 'closing') && this.sim.tick - this.lastSavedTick >= this.everyTicks) {
@@ -70,6 +74,7 @@ export class Autosaver {
 
   /** Captures the sim now and queues the write. */
   saveNow(): void {
+    if (this.superseded) return;
     this.lastPhase = this.sim.phase;
     this.lastSavedTick = this.sim.tick;
     let env;
@@ -81,7 +86,12 @@ export class Autosaver {
     }
     // Captured now: a clearSave issued before this write runs drops it.
     const epoch = this.store.epoch;
-    this.queue = this.queue.then(() => this.store.writeEnvelope(env, epoch)).catch((err: unknown) => this.fail(err));
+    this.queue = this.queue.then(async () => {
+      if (!this.superseded) await this.store.writeEnvelope(env, epoch);
+    }).catch((err: unknown) => {
+      if (err instanceof SaveSupersededError) this.superseded = true;
+      this.fail(err);
+    });
   }
 
   /** Resolves when every queued write has finished (or failed). */

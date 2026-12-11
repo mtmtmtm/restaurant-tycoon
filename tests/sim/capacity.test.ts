@@ -9,10 +9,12 @@ import {
   releaseActorTile,
   removeFurniture,
   reserveActorTile,
+  tileKey,
 } from '../../src/sim/grid';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
+import { addObject } from '../../src/sim/layout';
 import { leaseKey } from '../../src/sim/leases';
-import { spawnParty } from '../../src/sim/parties';
+import { cancelForPartyLeave, seatQueuedParties, spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
 import { createTask } from '../../src/sim/tasks';
 import { enterUnscheduledService, serviceSim, stepUntil, walkOneTilePerTick } from './serviceFixture';
@@ -95,6 +97,55 @@ describe('staff movement', () => {
   afterEach(() => {
     Object.assign(BALANCE, { tileCapacity: defaultCapacity });
     restoreWalk();
+  });
+
+  it('queues a party on available floor when two staff fill the entrance tile', () => {
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1, layout: 'empty' }));
+    const restaurant = activeRestaurant(sim);
+    const entrance = { x: 0, y: 0 };
+    const spare = { x: 1, y: 0 };
+    const grid = restaurant.grid = createGrid(2, 1);
+    expect(addObject(restaurant, sim.ids, 'entrance', entrance).ok).toBe(true);
+    const chef = addStaff(sim, 'chef');
+    const waiter = addStaff(sim, 'waiter');
+    expect(placeStaff(sim, chef, entrance)).toBe(true);
+    expect(placeStaff(sim, waiter, entrance)).toBe(true);
+
+    const partyId = spawnParty(sim, { size: 2 });
+    sim.step(1);
+    expect(sim.service.parties[partyId]?.status).toBe('queued');
+    expect(grid.actorsByTile[tileKey(entrance)]).toEqual([chef, waiter]);
+    expect(grid.actorsByTile[tileKey(spare)]).toHaveLength(2);
+    expect(canEnter(grid, spare, undefined)).toBe(false);
+  });
+
+  it('moves queue reservations to the table, preserves them on load, and frees them on exit', () => {
+    const sim = enterUnscheduledService(GameSim.newGame({ seed: 1 }));
+    const site = activeRestaurant(sim);
+    const tables = Object.values(site.tables);
+    for (const table of tables) table.dirty = true;
+    const id = spawnParty(sim, { size: 4 });
+    const party = sim.service.parties[id]!;
+    seatQueuedParties(sim);
+    expect(party.status).toBe('queued');
+    expect(party.guestTiles).toHaveLength(4);
+    const queueTiles = party.guestTiles!.map(tileKey);
+
+    tables.find((table) => table.seatCount === 4)!.dirty = false;
+    seatQueuedParties(sim);
+    expect(party.status).toBe('seating');
+    expect(party.guestTiles).toHaveLength(4);
+    expect(party.guestTiles!.map(tileKey)).not.toEqual(queueTiles);
+    const guestsOnFloor = (game: GameSim) => Object.values(activeRestaurant(game).grid!.actorsByTile)
+      .flat().filter((actor) => actor?.startsWith(`${id}/guest/`));
+    expect(guestsOnFloor(sim)).toHaveLength(4);
+
+    const saved = sim.serialize();
+    const resumed = GameSim.newGame({ seed: 2 });
+    resumed.load(saved);
+    expect(resumed.serialize()).toEqual(saved);
+    cancelForPartyLeave(resumed, id);
+    expect(guestsOnFloor(resumed)).toEqual([]);
   });
 
   it('cancels both claims and warns when two staff jam a capacity-one corridor', () => {

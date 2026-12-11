@@ -9,6 +9,7 @@ import { formatCash, formatSatisfaction } from './feedback';
 import {
   activeSite,
   fairnessAlerts,
+  inspectTile,
   listServiceTasks,
   partyRows,
   roleName,
@@ -29,6 +30,7 @@ export function Inspectors({
 }) {
   const site = activeSite(snapshot);
   const selection = tools.selection;
+  const tile = selection ? inspectTile(snapshot, selection.tile) : null;
   const object = selection?.objectId ? site?.objects[selection.objectId] : undefined;
   const station = object?.serviceId ? site?.stations[object.serviceId] : undefined;
   const table = object?.serviceId && object && isTableKind(object.kind) ? site?.tables[object.serviceId] : undefined;
@@ -58,14 +60,14 @@ export function Inspectors({
           {alerts.map((alert) => <li key={alert.id}>{alert.text}</li>)}
         </ul>
       )}
-      {selection ? (
+      {tile ? (
         <div className="stack">
-          <p>Tile ({selection.tile.x}, {selection.tile.y})</p>
-          {selection.wall && <p>Divider wall</p>}
+          <p>Tile ({tile.tile.x}, {tile.tile.y})</p>
+          {tile.wall && <p>Divider wall</p>}
           <p>
-            {selection.actorCount >= BALANCE.tileCapacity
-              ? `Tile is full (${selection.actorCount}/${BALANCE.tileCapacity})`
-              : `${selection.actorCount} on this tile`}
+            {tile.actorCount >= BALANCE.tileCapacity
+              ? `Tile is full (${tile.actorCount}/${BALANCE.tileCapacity})`
+              : `${tile.actorCount} on this tile`}
           </p>
           {object && (
             <>
@@ -93,9 +95,9 @@ export function Inspectors({
               )}
             </>
           )}
-          {selection.staffIds.length > 0 && (
+          {tile.staffIds.length > 0 && (
             <ul className="plain">
-              {selection.staffIds.map((id) => {
+              {tile.staffIds.map((id) => {
                 const member = snapshot.staff[id];
                 return <li key={id}>{member ? `${roleName(member.role)} · ${member.id}` : id}</li>;
               })}

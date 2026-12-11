@@ -88,9 +88,14 @@ describe('migrate v0 → v1', () => {
   });
 
   it('a v1 envelope round-trips unchanged', () => {
-    const env = envelopeOf(legacyMidService(), { savedAt: 77 });
+    const env = envelopeOf(legacyMidService(), { savedAt: 77, generation: 3 });
     expect(migrateSave(env)).toEqual(env);
     expect(parseSave(JSON.stringify(env))).toEqual(env);
+  });
+
+  it('defaults older v1 envelopes to generation zero', () => {
+    const legacy = envelopeOf(legacyMidService());
+    expect(migrateSave(legacy)).toEqual({ ...legacy, generation: 0 });
   });
 });
 

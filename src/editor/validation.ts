@@ -22,9 +22,9 @@
  */
 
 import { CATALOG, type StationKind } from '../config/catalog';
-import type { EmpireState } from '../empire/types';
+import type { EmpireState, RestaurantState } from '../empire/types';
 import { tileKey } from '../sim/grid';
-import { entranceReach, entranceTiles, interactionTilesOf, isTableKind, linkedEntry, sortedObjects } from '../sim/layout';
+import { entranceReach, entranceTiles, interactionTilesOf, isTableKind, linkedEntry, sortedObjects, type PlacedObject } from '../sim/layout';
 import { activeRestaurant, sortedValues } from '../sim/service';
 import type { EntityMap, StaffMember, Tile } from '../sim/types';
 
@@ -48,38 +48,62 @@ export function validateLayout(sim: { readonly empire: EmpireState; readonly sta
     if (!objects.some((o) => CATALOG[o.kind].station === kind)) reasons.push(`no ${kind}`);
   }
 
-  if (starts.length > 0) {
-    const { reach, cutOff } = entranceReach(r);
-    const ok = (t: Tile): boolean => reach.has(tileKey(t));
-    for (const t of cutOff) reasons.push(`entrance tile ${at(t)} is cut off from entrance tile ${at(starts[0]!)}`);
-    for (const obj of objects) {
-      const isTable = isTableKind(obj.kind);
-      if (!isTable && CATALOG[obj.kind].station === undefined) continue;
-      const tiles = interactionTilesOf(obj);
-      if (isTable) {
-        for (const t of tiles) if (!ok(t)) reasons.push(`${obj.kind} ${obj.id} interaction tile ${at(t)} is unreachable`);
-      } else if (!tiles.some(ok)) {
-        reasons.push(`${obj.kind} ${obj.id} is unreachable`);
-      }
-      const entry = linkedEntry(r, obj);
-      const target = entry?.interactionTile;
-      if (!target) {
-        if (tiles.some(ok)) reasons.push(`${obj.kind} ${obj.id} has no service tile`);
-      } else if (!tiles.some((t) => t.x === target.x && t.y === target.y)) {
-        reasons.push(`${obj.kind} ${obj.id} service tile ${at(target)} is not one of its interaction tiles`);
-      } else if (!ok(target)) {
-        reasons.push(`${obj.kind} ${obj.id} service tile ${at(target)} is unreachable`);
-      }
-    }
-    for (const member of sortedValues(sim.staff)) {
-      if (member.tile && !ok(member.tile)) reasons.push(`${member.role} ${member.id} is cut off`);
-    }
-  }
+  reasons.push(...reachabilityProblems(r, sim.staff));
   for (const member of sortedValues(sim.staff)) {
     if (!member.tile) reasons.push(`${member.role} ${member.id} is not on the floor`);
   }
 
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+}
+
+function reachabilityProblems(r: RestaurantState, staff: EntityMap<StaffMember>): string[] {
+  const [start] = entranceTiles(r);
+  if (!start) return [];
+  const { reach, cutOff } = entranceReach(r);
+  const reasons = cutOff.map((t) => `entrance tile ${at(t)} is cut off from entrance tile ${at(start)}`);
+  for (const obj of sortedObjects(r)) {
+    if (isTableKind(obj.kind) || CATALOG[obj.kind].station !== undefined) reasons.push(...interactionProblems(r, obj, reach));
+  }
+  for (const member of sortedValues(staff)) {
+    if (member.tile && !reach.has(tileKey(member.tile))) reasons.push(`${member.role} ${member.id} is cut off`);
+  }
+  return reasons;
+}
+
+function interactionProblems(r: RestaurantState, obj: PlacedObject, reach: ReadonlySet<string>): string[] {
+  const tiles = interactionTilesOf(obj);
+  const label = `${obj.kind} ${obj.id}`;
+  const ok = (tile: Tile) => reach.has(tileKey(tile));
+  const reasons: string[] = [];
+  if (CATALOG[obj.kind].station === undefined) {
+    for (const tile of tiles) if (!ok(tile)) reasons.push(`${label} interaction tile ${at(tile)} is unreachable`);
+  } else if (!tiles.some(ok)) {
+    reasons.push(`${label} is unreachable`);
+  }
+  if (isTableKind(obj.kind) || CATALOG[obj.kind].station !== undefined) {
+    const target = linkedEntry(r, obj)?.interactionTile;
+    if (!target) {
+      if (tiles.some(ok)) reasons.push(`${label} has no service tile`);
+    } else if (!tiles.some((tile) => tileKey(tile) === tileKey(target))) {
+      reasons.push(`${label} service tile ${at(target)} is not one of its interaction tiles`);
+    } else if (!ok(target)) {
+      reasons.push(`${label} service tile ${at(target)} is unreachable`);
+    }
+  }
+  return reasons;
+}
+
+/** A repair may leave pre-existing issues, but must keep the edited object usable. */
+export function validateLayoutEdit(
+  before: RestaurantState, after: RestaurantState, obj: PlacedObject, staff: EntityMap<StaffMember>,
+): LayoutValidation {
+  const previous = new Set(reachabilityProblems(before, staff));
+  const { reach } = entranceReach(after);
+  const reasons = new Set([
+    ...interactionProblems(after, obj, reach),
+    ...reachabilityProblems(after, staff).filter((reason) => !previous.has(reason)),
+  ]);
+  return reasons.size === 0 ? { ok: true } : { ok: false, reasons: [...reasons] };
 }
 
 function at(t: Tile): string {

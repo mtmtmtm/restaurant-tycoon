@@ -30,7 +30,8 @@ until you choose New game, which replaces it. New game also starts the autosave.
 **Prep (before the doors open).** The Prepare panel edits the active restaurant:
 
 - Inspect, place, move, rotate, or remove furniture. Pick a piece and a
-  rotation, then tap a floor tile. A refused edit lists every reason.
+  rotation, then tap a floor tile. Placement, movement, and rotation check
+  access before committing. A refused placement leaves your cash intact.
 - Hire or fire chefs, waiters, and cleaners. Buy ingredient portions. Repair
   worn or broken stations.
 - Set the day's hours (seconds after open; 300 seconds is five minutes at 1×)
@@ -51,7 +52,21 @@ priority when you want a job to run ahead of the others (higher first).
 **Summary.** The day report shows guests, revenue, wages, and any other costs.
 A second-location purchase is labeled on its own line. Next day returns to prep.
 The game saves after commands, when the phase changes, and on a timer during
-service.
+service. If you start a new game in another tab, the older game stops
+autosaving. Reload and choose Continue to load the latest save.
+
+Your end-of-day reputation sets the current level and the limits at each
+location.
+
+| Level | Reputation | Staff limit | Buildable floor |
+| --- | --- | --- | --- |
+| 1 | 0–59 | 3 | 12 × 11 |
+| 2 | 60–79 | 5 | 14 × 12 |
+| 3 | 80–100 | 8 | 16 × 13 |
+
+Level-ups add walkable floor at each location. If the level drops, you keep
+your floor, furniture, and staff. New hires and the starting tiles for new
+placements and moves follow the current level's limits.
 
 **Camera.** Drag with the mouse or one finger to pan. Scroll or pinch to zoom.
 Reset view clears pan and returns zoom to the fitted floor. A short press
@@ -60,8 +75,10 @@ selects or places; a longer move pans. The camera angle stays fixed.
 The floor is the isometric view: cream dining tiles, sea-glass kitchen
 tiles, box furniture, and chibi staff in teal vests. Staff walk at their
 role's pace (chefs and cleaners 2 tiles per second, waiters 2.5, at 1×).
-Guests wear berry sweaters. An amber bar over a waiting party shrinks until
-they are served or they leave.
+Guests wear berry sweaters. Queuing and seated guests share the two-person
+tile capacity with staff. If the queue runs out of room, extra guests wait
+off the floor. An amber bar over a waiting party shrinks until they are
+served or they leave.
 
 ## Controls at a glance
 
@@ -136,6 +153,10 @@ Keyboard shortcuts are ignored while a text field has focus.
   revenue brings cash back. There is no game-over screen.
 - Layout edits, stock, repairs, hours and the unlock happen in prep only, not
   during service.
+- Staff walk to each job's primary station, where the work takes place.
+  Leases reserve paired stations, such as the fridge during prep and the
+  serving counter during cooking. Multi-stop kitchen walks are deferred.
+  Guests move directly from the queue to their reserved table positions.
 - Idle staff stand where they finished and do not step aside; at tile
   capacity 1 they can block a corridor until the stuck watchdog (15 s)
   requeues the job.
@@ -155,17 +176,20 @@ desktop browser and on a touch device (or device emulation):
 2. **Prep.** Place a chair, rotate it, move it, remove it. Put a piece on a
    wall or on staff: the refusal lists reasons. Buy 10 portions and see cash
    drop. Set hours to 120 seconds and apply; the forecast updates.
-3. **Play a day.** Open day. Guests arrive, get seated, order; the chef walks
-   fridge → prep → cooker → pass at walking pace (not zipping); the waiter
-   delivers; parties eat, pay and leave; the cleaner clears and washes.
-   Patience bars shrink. Try Pause, 1×, 2×, 4× with Space and 1/2/3.
+3. **Play a day.** Open day. Guests queue, take seats, and order. Check that
+   queuing and seated guests count in the tile inspector. Watch the chef walk
+   to the prep table and cooker for their jobs, the waiter deliver, and the
+   cleaner clear and wash. Parties eat, pay, and leave. Patience bars shrink.
+   Try Pause, 1×, 2×, 4× with Space and 1/2/3.
 4. **Direct staff.** Tap a station or table with a job, pick a person and a
    job, Reassign; raise a job's priority.
 5. **Close and summary.** Close doors early; guests inside finish. The summary
    shows guests, revenue, wages and costs. Next day returns to prep, day + 1.
 6. **Save / continue.** Mid-service, wait a few seconds and reload the tab.
    Continue resumes the same day and phase from the last autosave (at most
-   10 sim seconds old). New game replaces the save.
+   10 sim seconds old). Start New game in a second tab, let the first tab
+   reach its next autosave, then reload the second tab and check Continue.
+   It should resume the replacement game.
 7. **Camera.** Drag to pan, wheel/pinch to zoom, Reset view. A short tap still
    selects or places; a drag never places.
 8. **Wear.** Over several days stations wear; repair a worn one in prep.

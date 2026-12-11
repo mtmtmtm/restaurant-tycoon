@@ -12,7 +12,7 @@
 import { GameSim } from '../sim/GameSim';
 import type { SimStateJSON } from '../sim/types';
 import { parseSave } from './migrate';
-import { createEnvelope, SAVE_KEY, type SaveEnvelope } from './schema';
+import { createEnvelope, SAVE_FORMAT, SAVE_KEY, type SaveEnvelope } from './schema';
 
 export type BackendKind = 'indexeddb' | 'localStorage' | 'memory';
 
@@ -28,6 +28,8 @@ export interface SaveBackend {
   read(key: string): Promise<string | null>;
   write(key: string, value: string): Promise<void>;
   remove(key: string): Promise<void>;
+  /** Read and conditionally replace a slot as a single storage operation. */
+  update?(key: string, change: SaveChange): Promise<string | undefined>;
   /**
    * Every stored copy, preferred first (fallback-aware backends). Never
    * deletes anything: the caller validates them in order and uses the first
@@ -36,11 +38,71 @@ export interface SaveBackend {
   readCopies?(key: string): Promise<SaveCopy[]>;
 }
 
+type SaveChange = (current: string | null) => string | undefined;
+
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 const DB_NAME = 'restaurant-tycoon';
 const DB_STORE = 'saves';
 const IDB_OPEN_TIMEOUT_MS = 3000;
+const CLEARED_FORMAT = 'restaurant-tycoon/cleared';
+const markerKey = (key: string) => `${key}/cleared`;
+const clearMarker = (generation: number): string => JSON.stringify({ format: CLEARED_FORMAT, generation });
+
+function storedMetadata(text: string | null): { format?: string; generation?: number; savedAt?: number } {
+  if (text === null) return {};
+  try {
+    const raw = JSON.parse(text);
+    return typeof raw === 'object' && raw !== null ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function storedGeneration(text: string | null): number {
+  const { format, generation } = storedMetadata(text);
+  return (format === SAVE_FORMAT || format === CLEARED_FORMAT)
+    && typeof generation === 'number' && Number.isSafeInteger(generation) && generation >= 0 ? generation : 0;
+}
+
+function isClearMarker(text: string | null): boolean {
+  return storedMetadata(text).format === CLEARED_FORMAT;
+}
+
+/** A later campaign wins regardless of wall clock. A save can follow its own clear marker. */
+function compareCopies(a: string, b: string): number {
+  const byGeneration = storedGeneration(a) - storedGeneration(b);
+  if (byGeneration !== 0) return byGeneration;
+  const byMarker = Number(isClearMarker(b)) - Number(isClearMarker(a));
+  if (byMarker !== 0) return byMarker;
+  const timeA = storedSaveTime(a);
+  const timeB = storedSaveTime(b);
+  return timeA === timeB ? 0 : timeA > timeB ? 1 : -1;
+}
+
+function preferred(a: string | null, b: string | null): string | null {
+  if (a === null || (b !== null && compareCopies(b, a) >= 0)) return b;
+  return a;
+}
+
+async function readRecord(backend: SaveBackend, key: string): Promise<string | null> {
+  const value = await backend.read(key);
+  if (backend.update) return value;
+  return preferred(value, await backend.read(markerKey(key)));
+}
+
+async function updateRecord(backend: SaveBackend, key: string, change: SaveChange): Promise<string | undefined> {
+  if (backend.update) return backend.update(key, change);
+  const value = change(await readRecord(backend, key));
+  if (value === undefined) return;
+  if (isClearMarker(value)) {
+    await backend.write(markerKey(key), value);
+    await backend.remove(key);
+  } else {
+    await backend.write(key, value);
+  }
+  return value;
+}
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -113,18 +175,19 @@ export function indexedDbBackend(factory: IDBFactory, dbName = DB_NAME): SaveBac
     db = opening;
     return opening;
   };
-  const runOn = async (database: IDBDatabase, mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<unknown> => {
+  const runOn = async <T,>(database: IDBDatabase, mode: IDBTransactionMode, op: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
     const tx = database.transaction(DB_STORE, mode);
     const done = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
-    // Both awaited together, so a failed request cannot leave an unhandled rejection.
-    const [value] = await Promise.all([request(op(tx.objectStore(DB_STORE))), done]);
+    // Start the request immediately while the transaction is active.
+    const operation = (async () => op(tx.objectStore(DB_STORE)))();
+    const [value] = await Promise.all([operation, done]);
     return value;
   };
-  const attempt = async (mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<unknown> => {
+  const attempt = async <T,>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
     const current = conn();
     try {
       return await runOn(await current, mode, op);
@@ -133,7 +196,7 @@ export function indexedDbBackend(factory: IDBFactory, dbName = DB_NAME): SaveBac
       throw err;
     }
   };
-  const run = async (mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<unknown> => {
+  const run = async <T,>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
     try {
       return await attempt(mode, op);
     } catch {
@@ -146,29 +209,57 @@ export function indexedDbBackend(factory: IDBFactory, dbName = DB_NAME): SaveBac
       await conn();
     },
     async read(key) {
-      const value = await run('readonly', (s) => s.get(key));
+      const value = await run('readonly', (s) => request(s.get(key)));
       return typeof value === 'string' ? value : null;
     },
     async write(key, value) {
-      await run('readwrite', (s) => s.put(value, key));
+      await run('readwrite', (s) => request(s.put(value, key)));
     },
     async remove(key) {
-      await run('readwrite', (s) => s.delete(key));
+      await run('readwrite', (s) => request(s.delete(key)));
+    },
+    update(key, change) {
+      return run('readwrite', (store) => new Promise((resolve, reject) => {
+        const read = store.get(key);
+        read.onerror = () => reject(read.error ?? new Error('IndexedDB read failed'));
+        read.onsuccess = () => {
+          try {
+            const value = change(typeof read.result === 'string' ? read.result : null);
+            if (value === undefined) resolve(undefined);
+            else request(store.put(value, key)).then(() => resolve(value), reject);
+          } catch (err) {
+            reject(err);
+          }
+        };
+      }));
     },
   };
 }
 
 export function localStorageBackend(storage: StorageLike): SaveBackend {
+  const read = (key: string) => preferred(storage.getItem(key), storage.getItem(markerKey(key)));
   return {
     kind: 'localStorage',
     async read(key) {
-      return storage.getItem(key);
+      return read(key);
     },
     async write(key, value) {
       storage.setItem(key, value);
     },
     async remove(key) {
       storage.removeItem(key);
+      storage.removeItem(markerKey(key));
+    },
+    async update(key, change) {
+      const value = change(read(key));
+      if (value === undefined) return;
+      if (isClearMarker(value)) {
+        storage.setItem(markerKey(key), value);
+        storage.removeItem(key);
+      } else {
+        storage.setItem(key, value);
+      }
+      return value;
     },
   };
 }
@@ -186,6 +277,11 @@ export function memoryBackend(): SaveBackend {
     },
     async remove(key) {
       map.delete(key);
+    },
+    async update(key, change) {
+      const value = change(map.get(key) ?? null);
+      if (value !== undefined) map.set(key, value);
+      return value;
     },
   };
 }
@@ -230,39 +326,32 @@ export function storedSaveTime(text: string): number {
  * (after the primary's own retry) every later operation uses `secondary`, and
  * `kind` reports it.
  *
- * `secondary` normally holds a value only when it was written while the
- * primary was failing (possibly in an earlier session). A successful primary
- * write deletes it, but that delete is best-effort, so a stale copy can
- * survive. Reads therefore look at both copies, ordered by `storedSaveTime`
- * (the secondary first on a tie, since it is only ever written after a
- * primary failure). Reads never delete: `read` returns the preferred copy
- * and `readCopies` returns both so the caller can validate them. A stale
- * secondary copy is left in place until the next successful primary write
- * removes it. Load-time cleanup would need an atomic compare-and-remove
- * across tabs, which Web Storage does not provide: another tab could write
- * a newer fallback between the check and the remove. `remove` clears both.
+ * Reads compare generation first, then save time, preferring the secondary
+ * on a tie. They leave both copies in place for validation. A successful
+ * primary update retires the unchanged secondary copy and mirrors the
+ * committed generation so a tab using only fallback can reject stale writes.
  */
 export function withFallback(primary: SaveBackend, secondary: SaveBackend): SaveBackend {
   let failed = false;
   const readCopies = async (key: string): Promise<SaveCopy[]> => {
     if (failed) {
-      const text = await secondary.read(key);
+      const text = await readRecord(secondary, key);
       return text === null ? [] : [{ text, from: 'secondary' }];
     }
     let main: string | null;
     try {
-      main = await primary.read(key);
+      main = await readRecord(primary, key);
     } catch {
       failed = true;
-      const text = await secondary.read(key);
+      const text = await readRecord(secondary, key);
       return text === null ? [] : [{ text, from: 'secondary' }];
     }
     // Read after the primary, so a fallback written meanwhile is seen.
-    const spare = await secondary.read(key).catch(() => null);
+    const spare = await readRecord(secondary, key).catch(() => null);
     const copies: SaveCopy[] = [];
     if (main !== null) copies.push({ text: main, from: 'primary' });
     if (spare !== null) copies.push({ text: spare, from: 'secondary' });
-    if (copies.length === 2 && storedSaveTime(spare as string) >= storedSaveTime(main as string)) copies.reverse();
+    if (main !== null && spare !== null && preferred(main, spare) === spare) copies.reverse();
     return copies;
   };
   return {
@@ -298,6 +387,28 @@ export function withFallback(primary: SaveBackend, secondary: SaveBackend): Save
       }
       await secondary.remove(key);
     },
+    async update(key, change) {
+      if (!failed) {
+        const before = await readRecord(secondary, key).catch(() => null);
+        let value: string | undefined;
+        try {
+          value = await updateRecord(primary, key, (current) => change(preferred(current, before)));
+        } catch {
+          failed = true;
+        }
+        if (!failed) {
+          if (value !== undefined) {
+            const generation = storedGeneration(value);
+            // Mirror the generation for tabs running on fallback alone. Never
+            // retire a fallback which changed since the primary comparison.
+            await updateRecord(secondary, key, (current) =>
+              current === before ? clearMarker(generation) : undefined).catch(() => {});
+          }
+          return value;
+        }
+      }
+      return updateRecord(secondary, key, change);
+    },
   };
 }
 
@@ -327,20 +438,23 @@ export interface LocalStore {
   readonly backend: SaveBackend;
   /** Writes the sim (or a state from `serialize()`) as a versioned save. */
   saveGame(source: GameSim | SimStateJSON): Promise<void>;
+  /** Starts a new generation and commits its initial save in one operation. */
+  replaceGame(source: GameSim | SimStateJSON): Promise<void>;
   /**
-   * Bumped by every `clearSave`. A write captured under an older epoch is
-   * dropped instead of recreating a cleared save.
+   * Bumped by a clear, replacement, or successful load. This drops writes
+   * queued by the local session before the change.
    */
   readonly epoch: number;
   /**
    * Writes an already-built envelope (autosave captures one per tick
    * boundary). `epoch` is the store's epoch when the snapshot was taken
-   * (default: now); if a `clearSave` came after it, the write is skipped.
+   * (default: now). Rejects with SaveSupersededError when another tab has
+   * advanced the stored generation.
    */
   writeEnvelope(env: SaveEnvelope, epoch?: number): Promise<void>;
   /**
    * Stored save, migrated to the current version; null if none. With two
-   * stored copies the newest valid one wins. Never deletes anything (an
+   * stored copies the newest valid one in the current generation wins. Never deletes anything (an
    * older fallback copy goes on the next successful primary write). Throws
    * `SaveRejectedError` if no copy is valid.
    */
@@ -354,12 +468,19 @@ export interface LocalStore {
   loadInto(sim: GameSim): Promise<boolean>;
   hasSave(): Promise<boolean>;
   /**
-   * New Game: deletes the save. Ordered after writes already in progress,
-   * and supersedes every write captured before it (see `epoch`).
+   * Clears the save and advances its durable generation, invalidating writes
+   * from earlier sessions even before a replacement is written.
    */
   clearSave(): Promise<void>;
   /** Builds the envelope for `source` now (synchronous snapshot). */
   envelopeFor(source: GameSim | SimStateJSON): SaveEnvelope;
+}
+
+export class SaveSupersededError extends Error {
+  constructor() {
+    super('A newer game was started in another tab. Reload and choose Continue to load that save.');
+    this.name = 'SaveSupersededError';
+  }
 }
 
 export function createLocalStore(backend: SaveBackend, options: LocalStoreOptions = {}): LocalStore {
@@ -370,35 +491,67 @@ export function createLocalStore(backend: SaveBackend, options: LocalStoreOption
   // Every backend operation runs in call order, so a clear cannot overtake
   // (or be overtaken by) a write that is already queued or running.
   let epoch = 0;
+  let generation: number | undefined;
   let ops: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const result = ops.then(fn, fn);
     ops = result.catch(() => {});
     return result;
   };
-  const writeEnvelope = (env: SaveEnvelope, capturedAt: number = epoch): Promise<void> => {
-    const text = JSON.stringify(env);
+  // IndexedDB updates are transactional. The browser lock also serializes the
+  // fallback comparison/cleanup and localStorage-only writes across tabs.
+  const update = (change: SaveChange): Promise<string | undefined> => {
+    const edit = () => updateRecord(backend, key, change);
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(key, edit) : edit();
+  };
+  const writeEnvelope = (env: SaveEnvelope, capturedAt: number = epoch): Promise<void> =>
+    serial(async () => {
+      if (capturedAt !== epoch) return; // superseded by a later clear or load
+      const value = await update((current) => {
+        const observed = storedGeneration(current);
+        if (generation !== undefined && generation !== observed) return;
+        return JSON.stringify({ ...env, generation: observed });
+      });
+      if (value === undefined) throw new SaveSupersededError();
+      generation = storedGeneration(value);
+    });
+  const readCurrent = async (): Promise<SaveEnvelope | null> => {
+    const copies: SaveCopy[] = backend.readCopies
+      ? await backend.readCopies(key)
+      : await readRecord(backend, key).then((text) => (text === null ? [] : [{ text, from: 'primary' as const }]));
+    const latest = Math.max(0, ...copies.map(({ text }) => storedGeneration(text)));
+    let firstError: unknown = null;
+    for (const { text } of copies) {
+      if (storedGeneration(text) !== latest || isClearMarker(text)) continue;
+      try {
+        return parseSave(text); // validates by loading into a scratch sim
+      } catch (err) {
+        firstError ??= err; // keep it; try the next copy in this generation
+      }
+    }
+    if (firstError !== null) throw firstError;
+    return null;
+  };
+  const replace = (env?: SaveEnvelope): Promise<void> => {
+    epoch += 1;
     return serial(async () => {
-      if (capturedAt !== epoch) return; // superseded by a later clearSave
-      await backend.write(key, text);
+      const value = await update((current) => {
+        const next = storedGeneration(current) + 1;
+        if (!Number.isSafeInteger(next)) throw new Error('Save generation exhausted');
+        return env ? JSON.stringify({ ...env, generation: next }) : clearMarker(next);
+      });
+      generation = storedGeneration(value ?? null);
     });
   };
-  const readSave = (): Promise<SaveEnvelope | null> =>
-    serial(async () => {
-      const copies: SaveCopy[] = backend.readCopies
-        ? await backend.readCopies(key)
-        : await backend.read(key).then((text) => (text === null ? [] : [{ text, from: 'primary' as const }]));
-      if (copies.length === 0) return null;
-      let firstError: unknown = null;
-      for (const copy of copies) {
-        try {
-          return parseSave(copy.text); // validates by loading into a scratch sim
-        } catch (err) {
-          firstError ??= err; // keep it; try the next copy
-        }
-      }
-      throw firstError;
-    });
+  const loadInto = (sim: GameSim): Promise<boolean> => serial(async () => {
+    const env = await readCurrent();
+    if (env === null) return false;
+    sim.load(env.sim);
+    generation = env.generation;
+    epoch += 1;
+    return true;
+  });
   return {
     backend,
     get epoch() {
@@ -406,28 +559,25 @@ export function createLocalStore(backend: SaveBackend, options: LocalStoreOption
     },
     envelopeFor,
     writeEnvelope,
-    readSave,
-    saveGame: (source) => writeEnvelope(envelopeFor(source)),
+    readSave: () => serial(readCurrent),
+    async saveGame(source) {
+      try {
+        await writeEnvelope(envelopeFor(source));
+      } catch (err) {
+        if (!(err instanceof SaveSupersededError)) throw err;
+      }
+    },
+    replaceGame: (source) => replace(envelopeFor(source)),
     async loadGame() {
-      const env = await readSave();
-      if (env === null) return null;
       const sim = GameSim.newGame({ seed: 0, layout: 'empty' });
-      sim.load(env.sim);
-      return sim;
+      return await loadInto(sim) ? sim : null;
     },
-    async loadInto(sim) {
-      const env = await readSave();
-      if (env === null) return false;
-      sim.load(env.sim); // validated already by migrate; load itself is fail-closed
-      return true;
-    },
+    loadInto,
     async hasSave() {
-      return (await serial(() => backend.read(key))) !== null;
+      const value = await serial(() => readRecord(backend, key));
+      return value !== null && !isClearMarker(value);
     },
-    clearSave() {
-      epoch += 1;
-      return serial(() => backend.remove(key));
-    },
+    clearSave: () => replace(),
   };
 }
 

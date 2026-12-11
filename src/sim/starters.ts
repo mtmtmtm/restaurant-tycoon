@@ -27,6 +27,7 @@
  * Pure: no DOM, render, or UI imports.
  */
 
+import { BALANCE } from '../config/balance';
 import type { ObjectKind } from '../config/catalog';
 import type { RoleId } from '../config/recipes';
 import type { RestaurantState } from '../empire/types';
@@ -36,7 +37,8 @@ import { addObject, type Rotation } from './layout';
 import { startingInventory } from './service';
 import type { EntityId, EntityMap, StaffMember, Tile } from './types';
 
-export const STARTER_SIZE = { width: 12, height: 11 } as const;
+const { width, height } = BALANCE.levelProgression[0];
+export const STARTER_SIZE = { width, height } as const;
 
 /** Divider wall between kitchen and dining, minus the pass and the door. */
 export const STARTER_WALLS: readonly Tile[] = [0, 1, 2, 3, 6, 7, 10, 11].map((x) => ({ x, y: 4 }));
