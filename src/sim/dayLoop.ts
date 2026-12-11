@@ -56,6 +56,9 @@ export function runDayTick(sim: ServiceHost): void {
         updateParties(sim);
         break;
       case 'task_progress':
+        // Sweep first too: a loaded or edited state can hold a live task on a
+        // station that is already broken, and work must not advance on it.
+        cancelServiceTasksOnBrokenStations(sim);
         runServiceWork(sim);
         cancelServiceTasksOnBrokenStations(sim);
         planServiceTasks(sim);

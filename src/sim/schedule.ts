@@ -110,11 +110,17 @@ export function spawnDueArrivals(sim: ServiceHost, clock: DayClock): number {
   return spawned;
 }
 
-/** Load-boundary shape check. */
-export function dayClockProblem(c: unknown): string | null {
+/**
+ * Load-boundary check. Timestamps must not lie after the save's `tick`: a
+ * future opening or closing start would keep the scheduled close and the
+ * closing timeout from ever firing.
+ */
+export function dayClockProblem(c: unknown, tick: number): string | null {
   if (typeof c !== 'object' || c === null) return 'dayClock is not an object';
   const clock = c as Partial<DayClock>;
   if (!Number.isSafeInteger(clock.openedAtTick)) return 'dayClock.openedAtTick is invalid';
+  const opened = clock.openedAtTick as number;
+  if (!(opened <= tick)) return 'dayClock.openedAtTick is after the save tick';
   const sp = scheduleProblem(clock.schedule);
   if (sp) return `dayClock.${sp}`;
   if (!Array.isArray(clock.arrivals)) return 'dayClock.arrivals is not a list';
@@ -129,8 +135,11 @@ export function dayClockProblem(c: unknown): string | null {
   if (!Number.isInteger(clock.nextArrival) || (clock.nextArrival as number) < 0 || (clock.nextArrival as number) > clock.arrivals.length) {
     return 'dayClock.nextArrival is invalid';
   }
-  if (clock.closingStartedTick !== null && !Number.isSafeInteger(clock.closingStartedTick)) {
-    return 'dayClock.closingStartedTick is invalid';
+  if (clock.closingStartedTick !== null) {
+    if (!Number.isSafeInteger(clock.closingStartedTick)) return 'dayClock.closingStartedTick is invalid';
+    const closing = clock.closingStartedTick as number;
+    if (!(closing <= tick)) return 'dayClock.closingStartedTick is after the save tick';
+    if (closing < opened) return 'dayClock.closingStartedTick is before openedAtTick';
   }
   return null;
 }

@@ -13,7 +13,7 @@ import {
 import { GameSim } from '../../src/sim/GameSim';
 import { activeRestaurant } from '../../src/sim/service';
 import type { LoadableSimState } from '../../src/sim/types';
-import { stepUntil } from './serviceFixture';
+import { liveOrOpenTasks, serviceSim, stepUntil } from './serviceFixture';
 
 function empireWith(cash: number): EmpireState {
   return { cash, sharedReputation: 50, restaurantLevel: 1, restaurants: {}, activeRestaurantId: 'r' };
@@ -349,5 +349,53 @@ describe('legacy saves without day-cycle fields', () => {
     expect(target.serialize().dayClock!.closingStartedTick).toBe(running.tick);
     target.step(secondsToTicks(BALANCE.closingMaxSeconds) + 1);
     expect(target.phase).toBe('summary');
+  });
+});
+
+describe('day clock timestamps on load (fix-2 minor 1)', () => {
+  function runningSave() {
+    const sim = GameSim.newGame({ seed: 1 });
+    sim.dispatch({ type: 'open_day' });
+    sim.step(10);
+    return sim.serialize();
+  }
+
+  it('rejects a service save whose openedAtTick is after the save tick', () => {
+    const running = runningSave();
+    const target = GameSim.newGame({ seed: 3 });
+    const before = target.serialize();
+    for (const openedAtTick of [Number.MAX_SAFE_INTEGER, running.tick + 1]) {
+      expect(() => target.load({ ...running, dayClock: { ...running.dayClock!, openedAtTick } })).toThrow(/openedAtTick/);
+    }
+    expect(target.serialize()).toEqual(before);
+    // openedAtTick === tick is fine (a day opened this tick).
+    target.load({ ...running, dayClock: { ...running.dayClock!, openedAtTick: running.tick } });
+    expect(target.phase).toBe('service');
+  });
+
+  it('rejects a closing save whose closingStartedTick is in the future or before opening', () => {
+    const running = runningSave();
+    const opened = running.dayClock!.openedAtTick;
+    const target = GameSim.newGame({ seed: 3 });
+    const before = target.serialize();
+    for (const closingStartedTick of [Number.MAX_SAFE_INTEGER, running.tick + 1, opened - 1]) {
+      expect(() =>
+        target.load({ ...running, phase: 'closing', dayClock: { ...running.dayClock!, closingStartedTick } }),
+      ).toThrow(/closingStartedTick/);
+    }
+    expect(target.serialize()).toEqual(before);
+  });
+
+  it('a valid closing save with pending wash work reaches summary through the timeout', () => {
+    const { sim } = serviceSim({ cleaners: 0 });
+    activeRestaurant(sim).inventory.dirtyPlates = 3;
+    const s = sim.serialize();
+    sim.load({ ...s, phase: 'closing', dayClock: { ...s.dayClock!, closingStartedTick: s.tick } });
+    const timeout = secondsToTicks(BALANCE.closingMaxSeconds);
+    sim.step(timeout - 1);
+    expect(sim.phase).toBe('closing');
+    expect(liveOrOpenTasks(sim).some((t) => t.includes(':wash'))).toBe(true);
+    sim.step(1);
+    expect(sim.phase).toBe('summary');
   });
 });

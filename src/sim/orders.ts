@@ -201,8 +201,11 @@ function undoPrepStart(sim: ServiceHost, order: Order): void {
  */
 export function cancelServiceTasksOnBrokenStations(sim: ServiceHost): TaskId[] {
   const out: TaskId[] = [];
-  for (const task of sortedValues(sim.board.tasks)) {
-    if (task.state !== 'open' && !isLive(task.state)) continue;
+  // Filter before sorting: the board keeps finished tasks, and this runs twice a tick.
+  const pending = Object.values(sim.board.tasks)
+    .filter((t) => t.state === 'open' || isLive(t.state))
+    .sort(taskOrder);
+  for (const task of pending) {
     const keys = [...(task.requiredLeaseKeys ?? []), ...task.leaseKeys];
     if (keys.length === 0 || !touchesBrokenStation(sim.empire, keys)) continue;
     const w = hasOwn(sim.service.work, task.id) ? sim.service.work[task.id] : undefined;

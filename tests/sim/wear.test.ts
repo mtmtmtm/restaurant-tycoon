@@ -224,3 +224,46 @@ describe('breakdown after reassignment', () => {
     expect(party().orderIds.map((id) => sim.service.orders[id]!.status)).toEqual(['served', 'served']);
   });
 });
+
+describe('loaded live task on broken equipment (fix-2 minor 2)', () => {
+  it('a cook task one tick from done does not finish on a cooker broken in the save; it replans on the spare', () => {
+    const { sim, stations } = serviceSim({ tables: [1] });
+    const r = activeRestaurant(sim);
+    const spareId = registerStation(sim, 'cooker');
+    const partyId = spawnParty(sim, { size: 1 });
+    const cook = () => Object.values(sim.board.tasks).find((t) => t.kind === 'cook_order' && t.state !== 'cancelled');
+    stepUntil(sim, () => {
+      const t = cook();
+      const w = t && sim.service.work[t.id];
+      return w !== undefined && w.started && w.elapsedTicks === w.durationTicks - 1;
+    });
+    const task = cook()!;
+    const usedId = [stations.cooker, spareId].find((id) => task.leaseKeys.includes(leaseKey.stationSlot(id, 0)))!;
+    const otherId = usedId === stations.cooker ? spareId : stations.cooker;
+    const orderId = sim.service.work[task.id]!.orderId!;
+    expect(r.stations[otherId]!.condition).toBe(BALANCE.equipmentConditionMax);
+
+    // The save says the leased cooker is broken.
+    const save = sim.serialize();
+    save.empire.restaurants[save.empire.activeRestaurantId]!.stations[usedId]!.condition = 0;
+    const loaded = GameSim.newGame({ seed: 9 });
+    loaded.load(save);
+    loaded.step();
+    assertServiceInvariants(loaded);
+    assertLeaseInvariants(loaded);
+
+    expect(getTask(loaded.board, task.id)!.state).toBe('cancelled');
+    const order = loaded.service.orders[orderId]!;
+    expect(order.status).not.toBe('ready');
+    expect(order.taskId).not.toBeNull();
+    expect(getTask(loaded.board, order.taskId!)!.requiredLeaseKeys).toContain(leaseKey.stationSlot(otherId, 0));
+
+    stepUntil(loaded, () => loaded.service.parties[partyId]!.status === 'paid', 6000, () => {
+      assertServiceInvariants(loaded);
+      assertLeaseInvariants(loaded);
+    });
+    const lr = activeRestaurant(loaded);
+    expect(lr.stations[usedId]!.condition).toBe(0);
+    expect(lr.stations[otherId]!.condition).toBe(BALANCE.equipmentConditionMax - CATALOG.cooker.wearPerUse);
+  });
+});
