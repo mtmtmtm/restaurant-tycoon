@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE } from '../../src/config/balance';
+import { BALANCE, secondsToTicks } from '../../src/config/balance';
 import { CATALOG } from '../../src/config/catalog';
 import { assignAvailableStaff } from '../../src/sim/agents';
 import { DEBT_BAILOUT_FLOOR } from '../../src/sim/economy';
@@ -7,7 +7,7 @@ import { GameSim } from '../../src/sim/GameSim';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { leaseKey } from '../../src/sim/leases';
 import { spawnParty } from '../../src/sim/parties';
-import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
+import { activeRestaurant, assertServiceInvariants, registerStation } from '../../src/sim/service';
 import { createTask, getTask, tryClaimTask } from '../../src/sim/tasks';
 import { repairCostOf } from '../../src/sim/wear';
 import { serviceSim, stepUntil } from './serviceFixture';
@@ -131,5 +131,96 @@ describe('repair_equipment', () => {
     const bad = structuredClone(save);
     Object.values(bad.empire.restaurants[rid]!.stations)[0]!.condition = 101;
     expect(() => resumed.load(bad)).toThrow(/station/);
+  });
+});
+
+/** Ticks a cook task spends running (claimed at its station through done), at the given cooker condition. */
+function cookWorkTicks(condition: number): number {
+  const { sim, stations } = serviceSim();
+  activeRestaurant(sim).stations[stations.cooker]!.condition = condition;
+  const partyId = spawnParty(sim, { size: 1 });
+  const cookTask = () => Object.values(sim.board.tasks).find((t) => t.kind === 'cook_order');
+  stepUntil(sim, () => {
+    const t = cookTask();
+    return t !== undefined && sim.service.work[t.id]?.started === true;
+  });
+  const id = cookTask()!.id;
+  // The first work tick ran in the step that started it.
+  const ticks = 1 + stepUntil(sim, () => getTask(sim.board, id)!.state === 'done');
+  stepUntil(sim, () => sim.service.parties[partyId]!.status === 'paid');
+  return ticks;
+}
+
+describe('equipment condition slows work', () => {
+  it('a worn but usable cooker takes longer, per equipmentMinSpeedFactor', () => {
+    const max = BALANCE.equipmentConditionMax;
+    const base = cookWorkTicks(max);
+    for (const condition of [50, 25, 5]) {
+      const speed = Math.max(BALANCE.equipmentMinSpeedFactor, condition / max);
+      const expected = Math.max(1, Math.ceil(base / speed));
+      const worn = cookWorkTicks(condition);
+      expect(worn).toBeGreaterThan(base);
+      expect(Math.abs(worn - expected)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('staff-only work (no station) keeps its base duration', () => {
+    const { sim, stations } = serviceSim();
+    const r = activeRestaurant(sim);
+    for (const id of Object.values(stations)) r.stations[id]!.condition = 5;
+    const partyId = spawnParty(sim, { size: 1 });
+    const seat = () => Object.values(sim.board.tasks).find((t) => t.kind === 'seat_party');
+    stepUntil(sim, () => seat() !== undefined && sim.service.work[seat()!.id]?.started === true);
+    expect(sim.service.work[seat()!.id]!.durationTicks).toBe(secondsToTicks(BALANCE.serviceSeconds.seatParty));
+    stepUntil(sim, () => sim.service.parties[partyId]!.status === 'paid');
+  });
+});
+
+describe('breakdown after reassignment', () => {
+  it('a started prep reopened by reassignment replans on a spare station when its station breaks', () => {
+    const { sim, stations } = serviceSim({ chefs: 1, tables: [2] });
+    const r = activeRestaurant(sim);
+    const inv = r.inventory;
+    const partyId = spawnParty(sim, { size: 2 });
+    const party = () => sim.service.parties[partyId]!;
+    const prepTasks = () => Object.values(sim.board.tasks).filter((t) => t.kind === 'prep_order');
+
+    // Both prep tasks queue on the only prep station; the chef starts the first.
+    stepUntil(sim, () => prepTasks().length === 2 && prepTasks().some((t) => sim.service.work[t.id]?.started));
+    const [first, second] = prepTasks().sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(sim.service.work[first!.id]!.started).toBe(true);
+    const stranded = sim.service.orders[sim.service.work[first!.id]!.orderId!]!;
+    expect(stranded.status).toBe('preparing');
+    const chef = Object.values(sim.staff).find((s) => s.role === 'chef')!;
+
+    // Reassign: the first task reopens with its reservations kept.
+    expect(sim.dispatch({ type: 'reassign_staff', staffId: chef.id, taskId: second!.id })).toEqual({ ok: true });
+    expect(getTask(sim.board, first!.id)!.state).toBe('open');
+
+    // The second task's finish breaks the prep station; a healthy spare exists.
+    const prep = r.stations[stations.prep]!;
+    prep.condition = CATALOG.prep.wearPerUse;
+    const spare = registerStation(sim, 'prep');
+    stepUntil(sim, () => getTask(sim.board, second!.id)!.state === 'done', 2000, () => {
+      assertServiceInvariants(sim);
+      assertLeaseInvariants(sim);
+    });
+    expect(prep.condition).toBe(0);
+    expect(r.stations[spare]!.condition).toBe(BALANCE.equipmentConditionMax);
+
+    // Same tick: the stranded order is replannable and has a new task on the spare.
+    expect(getTask(sim.board, first!.id)!.state).toBe('cancelled');
+    expect(stranded.taskId).not.toBeNull();
+    expect(stranded.taskId).not.toBe(first!.id);
+    expect(getTask(sim.board, stranded.taskId!)!.requiredLeaseKeys).toContain(leaseKey.stationSlot(spare, 0));
+    expect(inv.reservedIngredients).toBe(
+      Object.values(sim.service.orders).reduce((n, o) => n + o.reservedIngredients, 0),
+    );
+
+    stepUntil(sim, () => party().status === 'eating' || party().status === 'paid', 4000, () => {
+      assertServiceInvariants(sim);
+      assertLeaseInvariants(sim);
+    });
+    expect(party().orderIds.map((id) => sim.service.orders[id]!.status)).toEqual(['served', 'served']);
   });
 });

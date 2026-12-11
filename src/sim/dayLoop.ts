@@ -14,8 +14,9 @@
  *
  * Service-day tick order:
  *   arrivals      patience, eating → pay, seat the queue (parties.ts)
- *   task_progress advance work timers (wear lands on completion), drop open
- *                 tasks on broken stations, then plan the next tasks (orders.ts)
+ *   task_progress advance work timers (wear lands on completion), cancel
+ *                 unfinished tasks on broken stations, undoing start effects,
+ *                 then plan the next tasks (orders.ts)
  *   movement      walk toward tasks, replan around congestion, release stuck claims
  *   assign_staff  idle staff claim open runnable tasks
  *   economy       sales/rep apply immediately on pay or leave; wages at summary
@@ -37,7 +38,7 @@ import {
   type DaySummary,
 } from './economy';
 import { hasOwn } from './leases';
-import { cancelOpenTasksOnBrokenStations, cancelServiceTask, planServiceTasks, requeueServiceWork, runServiceWork } from './orders';
+import { cancelServiceTasksOnBrokenStations, cancelServiceTask, planServiceTasks, requeueServiceWork, runServiceWork } from './orders';
 import { cancelForPartyLeave, payAndLeave, updateParties } from './parties';
 import { createDayClock, elapsedTicks, spawnDueArrivals, type DayClock, type DaySchedule } from './schedule';
 import { activeRestaurant, sortedValues, type Party, type ServiceHost } from './service';
@@ -56,7 +57,7 @@ export function runDayTick(sim: ServiceHost): void {
         break;
       case 'task_progress':
         runServiceWork(sim);
-        cancelOpenTasksOnBrokenStations(sim);
+        cancelServiceTasksOnBrokenStations(sim);
         planServiceTasks(sim);
         break;
       case 'assign_staff':

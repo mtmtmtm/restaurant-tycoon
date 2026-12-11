@@ -1,15 +1,17 @@
 /**
  * Equipment condition. Each station has a condition (0–100, catalog
- * `wearPerUse` per completed use). At 0 it is broken:
+ * `wearPerUse` per completed use). Low condition slows work: when a
+ * station-backed task starts, its duration is divided by
+ * `conditionSpeedFactor` of the leased stations (`equipmentMinSpeedFactor` at
+ * worst). At 0 it is broken:
  * - planning skips its slots (orders show `broken_equipment`);
- * - open tasks still queued on it are cancelled so they replan
- *   (`cancelOpenTasksOnBrokenStations` in orders.ts);
+ * - unfinished service tasks on it are cancelled and their start effects
+ *   undone so the order replans (`cancelServiceTasksOnBrokenStations` in
+ *   orders.ts);
  * - `tryClaimTask` refuses any claim that includes one of its slots.
- * Wear lands when a use completes, so a live task never holds a slot of a
- * station that is broken. Repair is a paid prep command that restores full
- * condition; its price is the catalog `repairCost` scaled by missing condition.
- *
- * Low condition does not slow work in MVP (spec says it may; tune later).
+ * Wear lands when a use completes. Repair is a paid prep command that restores
+ * full condition; its price is the catalog `repairCost` scaled by missing
+ * condition.
  *
  * Pure: no DOM, render, or UI imports.
  */
@@ -50,6 +52,27 @@ export function touchesBrokenStation(empire: EmpireState, keys: readonly string[
     const st = stationOf(r, k);
     return st !== undefined && isBroken(st);
   });
+}
+
+/**
+ * Work speed (0–1] of a task holding `keys`: the worst condition among the
+ * stations that wear, as a fraction of full, never below
+ * `equipmentMinSpeedFactor`. 1 when no wearing station is involved.
+ */
+export function conditionSpeedFactor(sim: { readonly empire: EmpireState }, keys: readonly string[]): number {
+  const r = activeOf(sim.empire);
+  if (!r) return 1;
+  let min: number = BALANCE.equipmentConditionMax;
+  for (const k of keys) {
+    const st = stationOf(r, k);
+    if (st && CATALOG[st.kind].wearPerUse > 0) min = Math.min(min, st.condition);
+  }
+  return Math.min(1, Math.max(BALANCE.equipmentMinSpeedFactor, min / BALANCE.equipmentConditionMax));
+}
+
+/** Base duration stretched by `conditionSpeedFactor`, at least one tick. */
+export function scaledDurationTicks(sim: { readonly empire: EmpireState }, baseTicks: number, keys: readonly string[]): number {
+  return Math.max(1, Math.ceil(baseTicks / conditionSpeedFactor(sim, keys)));
 }
 
 /** Wears each distinct station used by a finished task (`keys` = the leases it held). */

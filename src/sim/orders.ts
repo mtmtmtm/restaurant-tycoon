@@ -42,7 +42,7 @@ import {
 } from './service';
 import { cancelTask, completeTask, createTask, getTask, isLive, releaseByTask, startTask, type Task } from './tasks';
 import type { EntityId, Tile } from './types';
-import { applyWear, isBroken, touchesBrokenStation } from './wear';
+import { applyWear, isBroken, scaledDurationTicks, touchesBrokenStation } from './wear';
 
 const PRIORITY: Readonly<Record<Exclude<ServiceTaskKind, 'occupy_table'>, number>> = {
   deliver_order: 3,
@@ -172,16 +172,56 @@ export function cancelServiceTask(sim: ServiceHost, taskId: TaskId | null): void
 }
 
 /**
- * Cancels open tasks that wait on a broken station, so the planner replans
- * them (blocked `broken_equipment`) instead of leaving them unclaimable.
- * Open tasks have run no start effects, so nothing else needs undoing.
+ * Puts an order back the way it was before its prep started: ingredients go
+ * back to stock, the plate back to the clean stack, status back to `ordered`.
+ * Only for a started prep that has not finished.
  */
-export function cancelOpenTasksOnBrokenStations(sim: ServiceHost): TaskId[] {
+function undoPrepStart(sim: ServiceHost, order: Order): void {
+  if (order.status !== 'preparing' || order.prepped) return;
+  const inv = activeRestaurant(sim).inventory;
+  if (order.reservedIngredients > 0) {
+    inv.reservedIngredients = Math.max(0, inv.reservedIngredients - order.reservedIngredients);
+    inv.ingredients += order.reservedIngredients;
+    order.reservedIngredients = 0;
+  }
+  if (order.hasPlate) {
+    inv.cleanPlates += 1;
+    order.hasPlate = false;
+  }
+  order.status = 'ordered';
+}
+
+/**
+ * Cancels every unfinished service task (open, claimed or in progress) that
+ * needs a slot of a broken station, and undoes start effects that would
+ * otherwise strand its order (a started prep: reservations returned, order
+ * back to `ordered`). The planner then replans each order on a working
+ * station, or marks it `broken_equipment` until one exists. Cook and wash
+ * starts reserve nothing, so cancelling them is enough.
+ */
+export function cancelServiceTasksOnBrokenStations(sim: ServiceHost): TaskId[] {
   const out: TaskId[] = [];
   for (const task of sortedValues(sim.board.tasks)) {
-    if (task.state !== 'open' || !task.requiredLeaseKeys?.length) continue;
-    if (!touchesBrokenStation(sim.empire, task.requiredLeaseKeys)) continue;
+    if (task.state !== 'open' && !isLive(task.state)) continue;
+    const keys = [...(task.requiredLeaseKeys ?? []), ...task.leaseKeys];
+    if (keys.length === 0 || !touchesBrokenStation(sim.empire, keys)) continue;
+    const w = hasOwn(sim.service.work, task.id) ? sim.service.work[task.id] : undefined;
+    if (w === undefined) {
+      // Not service work: only drop it while still unclaimed.
+      if (task.state === 'open') {
+        cancelTask(sim, task.id);
+        out.push(task.id);
+      }
+      continue;
+    }
     cancelServiceTask(sim, task.id);
+    if (w.started && w.kind === 'prep_order') {
+      const order = getOrder(sim, w.orderId);
+      if (order) undoPrepStart(sim, order);
+    }
+    const order = getOrder(sim, w.orderId);
+    if (order?.taskId === task.id) order.taskId = null;
+    if (sim.service.washTaskId === task.id) sim.service.washTaskId = null;
     out.push(task.id);
   }
   return out;
@@ -458,6 +498,8 @@ export function runServiceWork(sim: ServiceHost): void {
     if (!w.started) {
       if (!onStart(sim, w)) continue;
       w.started = true;
+      // Worn stations stretch the job; fixed once, when it starts.
+      w.durationTicks = scaledDurationTicks(sim, w.durationTicks, task.leaseKeys);
     }
     w.elapsedTicks += 1;
     if (w.elapsedTicks < w.durationTicks) continue;

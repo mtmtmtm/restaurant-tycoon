@@ -132,6 +132,11 @@ export const BALANCE = {
   // --- Equipment ------------------------------------------------------------
   /** pin: full condition of a station. 0 = broken (unusable until repaired). */
   equipmentConditionMax: 100,
+  /**
+   * pin: slowest a usable station works. Station-backed work runs at
+   * max(this, minCondition / equipmentConditionMax) of normal speed.
+   */
+  equipmentMinSpeedFactor: 0.25,
 
   // --- Empire / campaign ----------------------------------------------------
   secondLocation: {
