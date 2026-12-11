@@ -9,6 +9,11 @@ export type SimPhase = 'prep' | 'service' | 'closing' | 'summary';
 
 export type EntityId = string;
 
+export interface Tile {
+  x: number;
+  y: number;
+}
+
 /** Entities are stored as plain records keyed by string id (JSON-friendly). */
 export type EntityMap<T> = Record<EntityId, T>;
 
