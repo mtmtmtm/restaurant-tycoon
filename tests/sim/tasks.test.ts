@@ -177,6 +177,44 @@ describe('staff assignment and reassignment', () => {
     assertLeaseInvariants(sim);
   });
 
+  it('reassigns a busy waiter onto another busy waiter order without double owners', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const a = addStaff(sim, 'waiter');
+    const b = addStaff(sim, 'waiter');
+    const orderA = leaseKey.order('order_a');
+    const orderB = leaseKey.order('order_b');
+    const taskA = createTask(sim, {
+      kind: 'deliver',
+      createdTick: 0,
+      role: 'waiter',
+      requiredLeaseKeys: [orderA],
+    });
+    const taskB = createTask(sim, {
+      kind: 'deliver',
+      createdTick: 1,
+      role: 'waiter',
+      requiredLeaseKeys: [orderB],
+    });
+    assignAvailableStaff(sim);
+    expect(activeTaskOf(sim.board, a)).toBe(taskA);
+    expect(activeTaskOf(sim.board, b)).toBe(taskB);
+    startTask(sim, taskA);
+    startTask(sim, taskB);
+
+    expect(sim.dispatch({ type: 'reassign_staff', staffId: b, taskId: taskA })).toEqual({ ok: true });
+    expect(sim.board.tasks[taskA]).toMatchObject({ state: 'in_progress', claimedBy: b, leaseKeys: [orderA] });
+    expect(sim.board.tasks[taskB]).toMatchObject({ state: 'open', claimedBy: null, leaseKeys: [] });
+    expect(holderOf(sim.board, orderA)).toBe(taskA);
+    expect(holderOf(sim.board, orderB)).toBeUndefined();
+    expect(activeTaskOf(sim.board, a)).toBeUndefined();
+    expect(activeTaskOf(sim.board, b)).toBe(taskA);
+    const liveOwners = Object.values(sim.board.tasks)
+      .filter((task) => task.state === 'claimed' || task.state === 'in_progress')
+      .map((task) => task.claimedBy);
+    expect(liveOwners).toEqual([b]);
+    assertLeaseInvariants(sim);
+  });
+
   it('releases the previous lease, then claims the new task', () => {
     const sim = GameSim.newGame({ seed: 1 });
     const waiter = addStaff(sim, 'waiter');
