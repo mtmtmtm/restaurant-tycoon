@@ -1,6 +1,6 @@
 /**
  * Deterministic fixed-step simulation shell. `step` advances the tick and
- * runs the day-loop stub, which auto-assigns idle staff. `dispatch` applies
+ * runs the day loop, which advances service and staff. `dispatch` applies
  * player commands.
  *
  * Pure: no DOM, render, or UI imports.
@@ -13,7 +13,7 @@ import { runDayTick } from './dayLoop';
 import { createIdState, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
-import { assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
+import { activeRestaurant, assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
 import type { EmpireState } from '../empire/types';
 import { assertLoadableService, normalizeRestaurant } from './serviceLoad';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
@@ -160,7 +160,6 @@ export class GameSim {
     if (next.board === undefined) next.board = createTaskBoard();
     else assertValidTaskBoard(next.board);
     if (next.staff === undefined) next.staff = {};
-    assertValidStaff(next.staff);
     if (next.service === undefined) next.service = createServiceState();
     else assertValidService(next.service);
     if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
@@ -169,6 +168,7 @@ export class GameSim {
     for (const [id, r] of Object.entries(next.empire.restaurants)) normalizeRestaurant(id, r);
     const candidate = next as SimStateJSON;
     assertLoadableService(candidate);
+    assertValidStaff(candidate.staff, activeRestaurant(candidate).grid);
     this.state = candidate;
     this.stream.setState(this.state.rngState);
   }

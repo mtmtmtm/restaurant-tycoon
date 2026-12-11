@@ -10,6 +10,7 @@
 
 import type { StationKind } from '../config/catalog';
 import type { EmpireState, RestaurantState } from '../empire/types';
+import { assertValidGrid, isTile } from './grid';
 import { hasOwn, type TaskId } from './leases';
 import type { Inventory, Party, PartyStatus, ServiceState, WorkItem } from './service';
 import { startingInventory } from './service';
@@ -61,6 +62,7 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
   r.inventory ??= startingInventory();
   r.tables ??= {};
   r.stations ??= {};
+  if (r.grid !== undefined) assertValidGrid(r.grid, id);
   const inv = r.inventory;
   if (!isRecord(inv)) return fail(`restaurant ${id} inventory is invalid`);
   for (const k of ['ingredients', 'reservedIngredients', 'cleanPlates', 'dirtyPlates'] satisfies (keyof Inventory)[]) {
@@ -71,6 +73,7 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
     if (
       !isRecord(t) ||
       t.id !== tid ||
+      (t.interactionTile !== undefined && !isTile(t.interactionTile)) ||
       !Number.isInteger(t.seatCount) ||
       (t.seatCount as number) < 1 ||
       !isIdOrNull(t.partyId) ||
@@ -83,7 +86,10 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
   }
   if (!isRecord(r.stations)) return fail(`restaurant ${id} stations is not an object`);
   for (const [sid, s] of Object.entries(r.stations)) {
-    if (!isRecord(s) || s.id !== sid || !STATION_KINDS.has(String(s.kind)) || !Number.isInteger(s.slots) || (s.slots as number) < 1) {
+    if (
+      !isRecord(s) || s.id !== sid || !STATION_KINDS.has(String(s.kind)) || !Number.isInteger(s.slots) || (s.slots as number) < 1
+      || (s.interactionTile !== undefined && !isTile(s.interactionTile))
+    ) {
       fail(`restaurant ${id} station ${sid} is invalid`);
     }
   }

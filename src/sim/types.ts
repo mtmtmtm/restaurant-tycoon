@@ -28,6 +28,14 @@ export type EntityMap<T> = Record<EntityId, T>;
 export interface StaffMember {
   id: EntityId;
   role: RoleId;
+  /** Position on the active restaurant's grid, when placed. */
+  tile?: Tile;
+  travel?: {
+    taskId: EntityId;
+    destination: Tile;
+    path: Tile[];
+    blockedTicks: number;
+  };
 }
 
 export const SIM_STATE_VERSION = 1;

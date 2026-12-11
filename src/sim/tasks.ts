@@ -17,11 +17,12 @@
 
 import { ROLES, type RoleId } from '../config/recipes';
 import { acquireAll, areAllFree, hasOwn, parseLeaseKey, releaseAll, type LeaseKey, type LeaseMap, type TaskId } from './leases';
-import type { EntityId, EntityMap } from './types';
+import type { EntityId, EntityMap, Tile } from './types';
 
 export type { TaskId } from './leases';
 
 export type TaskState = 'open' | 'claimed' | 'in_progress' | 'done' | 'cancelled';
+export type MovementWarning = 'no_path' | 'stuck';
 
 export interface Task {
   id: TaskId;
@@ -45,6 +46,9 @@ export interface Task {
    * lock the same resources. Present whenever `role` was set at creation.
    */
   requiredLeaseKeys?: LeaseKey[];
+  /** If set, work begins or resumes only after staff reach this tile. */
+  destination?: Tile;
+  movementWarning?: MovementWarning;
 }
 
 export interface TaskBoardState {
@@ -67,6 +71,7 @@ export interface NewTask {
   role?: RoleId;
   /** Acquired on claim. Ignored unless `role` is set. Deduped, order kept. */
   requiredLeaseKeys?: readonly LeaseKey[];
+  destination?: Tile;
 }
 
 export function createTaskBoard(): TaskBoardState {
@@ -106,6 +111,7 @@ export function createTask(sim: TaskBoardHost, spec: NewTask): TaskId {
     task.role = spec.role;
     task.requiredLeaseKeys = requiredKeys;
   }
+  if (spec.destination !== undefined) task.destination = { ...spec.destination };
   board.tasks[id] = task;
   return id;
 }

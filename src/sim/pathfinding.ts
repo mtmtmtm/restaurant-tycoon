@@ -19,12 +19,12 @@ function distance(a: Tile, b: Tile): number {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 }
 
-/** Returns steps after `from` through `to`, or null if no route is available. */
+/** Returns steps after `from` through `to`, or null if the goal is full or unreachable. */
 export function findPath(
   grid: GridState,
   from: Tile,
   to: Tile,
-  opts?: { ignoreActorId?: string },
+  opts?: { ignoreActorId?: string; allowCongestion?: boolean },
 ): Tile[] | null {
   if (!isWalkable(grid, from)) return null;
   if (distance(from, to) === 0) return [];
@@ -34,8 +34,8 @@ export function findPath(
 
   // Prefer a route with space now. A fallback through congestion can become
   // usable as actors move; execution still needs to check canEnter per step.
-  return search(from, to, (tile) => canEnter(grid, tile, actorId))
-    ?? search(from, to, (tile) => isWalkable(grid, tile));
+  const clearPath = search(from, to, (tile) => canEnter(grid, tile, actorId));
+  return clearPath ?? (opts?.allowCongestion === false ? null : search(from, to, (tile) => isWalkable(grid, tile)));
 }
 
 function search(from: Tile, to: Tile, canTraverse: (tile: Tile) => boolean): Tile[] | null {

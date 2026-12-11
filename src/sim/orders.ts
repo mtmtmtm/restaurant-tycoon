@@ -15,9 +15,9 @@
  *   cleaner wash_dishes   dishwasher + bin slots: scraps to the bin, dirty
  *                         plates back to clean stock.
  *
- * Movement is Task 7: every job is a fixed timer that starts on the tick after
- * a claim. `planServiceTasks` creates the next task for each order, party,
- * table and the dish stack once its preconditions hold; it is idempotent.
+ * A job is a fixed timer that advances once the assigned staff member is at
+ * the interaction tile, if the layout provides one. `planServiceTasks`
+ * creates the next task for each order, party, table and the dish stack.
  *
  * Pure: no DOM, render, or UI imports.
  */
@@ -25,8 +25,9 @@
 import { BALANCE, secondsToTicks } from '../config/balance';
 import type { StationKind } from '../config/catalog';
 import { DEFAULT_DISH, RECIPES, type RecipeDef, type RoleId } from '../config/recipes';
+import { staffAtDestination } from './agents';
 import { nextId } from './ids';
-import { hasOwn, leaseKey, type LeaseKey, type TaskId } from './leases';
+import { hasOwn, leaseKey, parseLeaseKey, type LeaseKey, type TaskId } from './leases';
 import {
   activeRestaurant,
   compareIds,
@@ -39,8 +40,8 @@ import {
   type TableState,
   type WorkItem,
 } from './service';
-import { cancelTask, completeTask, createTask, getTask, isLive, startTask, type Task } from './tasks';
-import type { EntityId } from './types';
+import { cancelTask, completeTask, createTask, getTask, isLive, releaseByTask, startTask, type Task } from './tasks';
+import type { EntityId, Tile } from './types';
 
 const PRIORITY: Readonly<Record<Exclude<ServiceTaskKind, 'occupy_table'>, number>> = {
   deliver_order: 3,
@@ -122,12 +123,18 @@ function pickFreePassSlot(sim: ServiceHost, busy: Set<string>): LeaseKey | undef
   return slotKeys(sim, 'pass').find((k) => !busy.has(k) && sim.service.passContents[k] === undefined);
 }
 
+function stationTile(sim: ServiceHost, slot: LeaseKey): Tile | undefined {
+  const { ownerId } = parseLeaseKey(slot);
+  return activeRestaurant(sim).stations[ownerId]?.interactionTile;
+}
+
 function addWork(
   sim: ServiceHost,
   kind: WorkItem['kind'],
   seconds: number,
   requiredLeaseKeys: readonly LeaseKey[],
   refs: Omit<WorkItem, 'taskId' | 'kind' | 'durationTicks' | 'elapsedTicks' | 'started'>,
+  destination?: Tile,
 ): TaskId {
   const taskId = createTask(sim, {
     kind,
@@ -135,6 +142,7 @@ function addWork(
     priority: PRIORITY[kind],
     role: ROLE_OF[kind],
     requiredLeaseKeys,
+    destination,
   });
   sim.service.work[taskId] = {
     taskId,
@@ -152,6 +160,13 @@ export function cancelServiceTask(sim: ServiceHost, taskId: TaskId | null): void
   if (taskId === null) return;
   cancelTask(sim, taskId);
   delete sim.service.work[taskId];
+}
+
+/** Reopens owned work while retaining its timer, start effects and reservations. */
+export function requeueServiceWork(sim: ServiceHost, taskId: TaskId): boolean {
+  if (!hasOwn(sim.service.work, taskId)) return false;
+  releaseByTask(sim, taskId);
+  return true;
 }
 
 /** One order per guest, all `ordered`. */
@@ -222,7 +237,9 @@ function planOrder(sim: ServiceHost, order: Order, busy: Set<string>): void {
     const prep = pickSlot(sim, 'prep', busy);
     if (!fridge || !prep) return block('no_station');
     order.blocked = null;
-    order.taskId = addWork(sim, 'prep_order', stepSeconds(recipe, ['fridge', 'prep']), [fridge, prep], { orderId: order.id });
+    order.taskId = addWork(sim, 'prep_order', stepSeconds(recipe, ['fridge', 'prep']), [fridge, prep], {
+      orderId: order.id,
+    }, stationTile(sim, prep));
     busy.add(fridge).add(prep);
   } else if (order.status === 'preparing' && order.prepped) {
     const cooker = pickSlot(sim, 'cooker', busy);
@@ -233,23 +250,24 @@ function planOrder(sim: ServiceHost, order: Order, busy: Set<string>): void {
     order.taskId = addWork(sim, 'cook_order', stepSeconds(recipe, ['cooker', 'pass']), [cooker, pass], {
       orderId: order.id,
       passSlot: pass,
-    });
+    }, stationTile(sim, cooker));
     busy.add(cooker).add(pass);
   } else if (order.status === 'ready') {
     order.blocked = null;
     order.taskId = addWork(sim, 'deliver_order', BALANCE.serviceSeconds.deliver, [leaseKey.order(order.id)], {
       orderId: order.id,
-    });
+    }, getTable(sim, order.tableId)?.interactionTile);
   }
 }
 
 function planParty(sim: ServiceHost, party: Party): void {
   if (isPending(sim, party.taskId)) return;
   party.taskId = null;
+  const destination = getTable(sim, party.tableId)?.interactionTile;
   if (party.status === 'seating') {
-    party.taskId = addWork(sim, 'seat_party', BALANCE.serviceSeconds.seatParty, [], { partyId: party.id });
+    party.taskId = addWork(sim, 'seat_party', BALANCE.serviceSeconds.seatParty, [], { partyId: party.id }, destination);
   } else if (party.status === 'ordering') {
-    party.taskId = addWork(sim, 'take_order', BALANCE.serviceSeconds.takeOrder, [], { partyId: party.id });
+    party.taskId = addWork(sim, 'take_order', BALANCE.serviceSeconds.takeOrder, [], { partyId: party.id }, destination);
   }
 }
 
@@ -262,7 +280,9 @@ export function planServiceTasks(sim: ServiceHost): void {
   const restaurant = activeRestaurant(sim);
   for (const table of sortedValues(restaurant.tables)) {
     if (!table.dirty || isPending(sim, table.clearTaskId)) continue;
-    table.clearTaskId = addWork(sim, 'clear_table', BALANCE.serviceSeconds.clearTable, [], { tableId: table.id });
+    table.clearTaskId = addWork(sim, 'clear_table', BALANCE.serviceSeconds.clearTable, [], {
+      tableId: table.id,
+    }, table.interactionTile);
   }
 
   if (restaurant.inventory.dirtyPlates > 0 && !isPending(sim, sim.service.washTaskId)) {
@@ -270,7 +290,9 @@ export function planServiceTasks(sim: ServiceHost): void {
     const washer = pickSlot(sim, 'dishwasher', busy);
     const bin = pickSlot(sim, 'bin', busy);
     if (washer && bin) {
-      sim.service.washTaskId = addWork(sim, 'wash_dishes', BALANCE.serviceSeconds.washDishes, [washer, bin], {});
+      sim.service.washTaskId = addWork(
+        sim, 'wash_dishes', BALANCE.serviceSeconds.washDishes, [washer, bin], {}, stationTile(sim, washer),
+      );
     }
   }
 }
@@ -389,10 +411,9 @@ function taskOrder(a: Task, b: Task): number {
 }
 
 /**
- * Advances every claimed / in-progress service task by one tick. A claimed
- * task starts (running its start effects once), then counts the tick; at its
- * duration it completes and its end effects apply. Timers of tasks that are no
- * longer pending are dropped.
+ * Advances claimed / in-progress service tasks at their destinations. Start
+ * effects run once, even if the work was requeued. Completion applies end
+ * effects and removes the timer, as does cancelling the task.
  */
 export function runServiceWork(sim: ServiceHost): void {
   const tasks = Object.keys(sim.service.work)
@@ -405,7 +426,8 @@ export function runServiceWork(sim: ServiceHost): void {
   }
   for (const task of tasks) {
     const w = sim.service.work[task.id];
-    if (!w || !isLive(task.state)) continue;
+    if (!w || !isLive(task.state) || !staffAtDestination(sim, task)) continue;
+    delete task.movementWarning;
     if (task.state === 'claimed') startTask(sim, task.id);
     if (!w.started) {
       if (!onStart(sim, w)) continue;

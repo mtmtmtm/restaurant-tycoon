@@ -19,10 +19,15 @@
  * Pure: no DOM, render, or UI imports.
  */
 
+import { BALANCE } from '../config/balance';
 import type { RoleId } from '../config/recipes';
+import type { EmpireState } from '../empire/types';
 import type { CommandResult } from './commands';
+import { canEnter, isTile, isWalkable, releaseActorTile, reserveActorTile, sameTile, tileKey, type GridState } from './grid';
 import { nextId, type IdState } from './ids';
 import { areAllFree, hasOwn, holderOf, parseLeaseKey, type LeaseKey, type TaskId } from './leases';
+import { findPath } from './pathfinding';
+import { activeRestaurant, sortedValues, type ServiceHost } from './service';
 import {
   activeTaskOf,
   getTask,
@@ -30,10 +35,11 @@ import {
   releaseByTask,
   startTask,
   tryClaimTask,
+  type MovementWarning,
   type Task,
   type TaskBoardHost,
 } from './tasks';
-import type { EntityId, EntityMap, StaffMember } from './types';
+import type { EntityId, EntityMap, StaffMember, Tile } from './types';
 
 /** Same set as `RoleId` in recipes. Cashier is typed and not spawned. */
 export type StaffRole = RoleId;
@@ -43,6 +49,7 @@ const ASSIGNABLE: readonly StaffRole[] = ['chef', 'waiter', 'cleaner'];
 export interface AgentHost extends TaskBoardHost {
   readonly staff: EntityMap<StaffMember>;
   readonly ids: IdState;
+  readonly empire?: EmpireState;
 }
 
 interface HeldClaim {
@@ -73,13 +80,13 @@ export function addStaff(sim: AgentHost, role: StaffRole): EntityId {
 
 /**
  * Load-boundary check. Missing maps are the caller's problem; this rejects
- * a present map that is not `{ id, role }` records with a known role.
+ * invalid staff records and paths, including positions without a grid reservation.
  */
-export function assertValidStaff(staff: unknown): asserts staff is EntityMap<StaffMember> {
+export function assertValidStaff(staff: unknown, grid?: GridState): asserts staff is EntityMap<StaffMember> {
   if (typeof staff !== 'object' || staff === null || Array.isArray(staff)) {
     throw new Error('GameSim.load: staff is not an object');
   }
-  const roles: readonly string[] = ['chef', 'waiter', 'cleaner', 'cashier'];
+  const roles: readonly string[] = [...ASSIGNABLE, 'cashier'];
   for (const [id, member] of Object.entries(staff)) {
     if (typeof member !== 'object' || member === null || Array.isArray(member)) {
       throw new Error(`GameSim.load: staff ${id} is not an object`);
@@ -88,7 +95,35 @@ export function assertValidStaff(staff: unknown): asserts staff is EntityMap<Sta
     if (rec.id !== id || typeof rec.role !== 'string' || !roles.includes(rec.role)) {
       throw new Error(`GameSim.load: staff ${id} is invalid`);
     }
+    if (rec.tile !== undefined && (!isTile(rec.tile) || !grid?.actorsByTile[tileKey(rec.tile)]?.includes(id))) {
+      throw new Error(`GameSim.load: staff ${id} has an invalid or unreserved tile`);
+    }
+    const travel = rec.travel as Record<string, unknown> | null | undefined;
+    if (travel !== undefined && (
+      typeof travel !== 'object' || travel === null || typeof travel.taskId !== 'string'
+      || !isTile(rec.tile) || !isTile(travel.destination) || !Array.isArray(travel.path)
+      || !isValidPath(rec.tile, travel.path, travel.destination)
+      || typeof travel.blockedTicks !== 'number' || !Number.isSafeInteger(travel.blockedTicks) || travel.blockedTicks < 0
+    )) {
+      throw new Error(`GameSim.load: staff ${id} has invalid travel`);
+    }
   }
+  for (const [key, actors] of Object.entries(grid?.actorsByTile ?? {})) {
+    for (const id of actors ?? []) {
+      const member = hasOwn(staff, id) ? (staff as EntityMap<StaffMember>)[id] : undefined;
+      if (member && (!member.tile || tileKey(member.tile) !== key)) {
+        throw new Error(`GameSim.load: staff ${id} has a stray tile reservation`);
+      }
+    }
+  }
+}
+
+function isValidPath(from: Tile, path: unknown[], destination: Tile): boolean {
+  for (const step of path) {
+    if (!isTile(step) || Math.abs(step.x - from.x) + Math.abs(step.y - from.y) !== 1) return false;
+    from = step;
+  }
+  return path.length === 0 || sameTile(from, destination);
 }
 
 function compareTasks(a: Task, b: Task): number {
@@ -139,22 +174,106 @@ function openRunnable(sim: AgentHost, role: StaffRole): Task[] {
 
 /** Claims the best open runnable task for each idle assignable staff member. */
 export function assignAvailableStaff(sim: AgentHost): void {
+  const grid = sim.empire ? activeRestaurant({ empire: sim.empire }).grid : undefined;
   for (const role of ASSIGNABLE) {
     const idle = idleStaff(sim, role);
     if (idle.length === 0) continue;
     const tasks = openRunnable(sim, role);
-    let index = 0;
     for (const member of idle) {
-      while (index < tasks.length) {
-        const task = tasks[index];
-        index += 1;
-        if (task === undefined || task.state !== 'open') continue;
+      for (const task of tasks) {
+        if (task.state !== 'open' || !canRetryTravel(grid, member, task)) continue;
         const keys = task.requiredLeaseKeys ?? [];
         if (!leasesFree(sim, keys)) continue;
         if (tryClaimTask(sim, task.id, member.id, keys)) break;
       }
     }
   }
+}
+
+/** After a watchdog release, let staff retry as soon as a clear route exists. */
+function canRetryTravel(grid: GridState | undefined, staff: StaffMember, task: Task): boolean {
+  if (task.movementWarning === undefined || task.destination === undefined) return true;
+  if (!grid || !staff.tile) return false;
+  return findPath(grid, staff.tile, task.destination, { ignoreActorId: staff.id, allowCongestion: false }) !== null;
+}
+
+/** Places an employee on the active floor, preserving their position if the tile is full. */
+export function placeStaff(sim: ServiceHost, staffId: EntityId, tile: Tile): boolean {
+  const grid = activeRestaurant(sim).grid;
+  const staff = hasOwn(sim.staff, staffId) ? sim.staff[staffId] : undefined;
+  if (!grid || !staff || !occupyTile(grid, staff, tile)) return false;
+  delete staff.travel;
+  return true;
+}
+
+/** Reserve before releasing the old tile so a blocked move leaves occupancy intact. */
+function occupyTile(grid: GridState, staff: StaffMember, tile: Tile): boolean {
+  if (!reserveActorTile(grid, tile, staff.id)) return false;
+  if (staff.tile && !sameTile(staff.tile, tile)) releaseActorTile(grid, staff.tile, staff.id);
+  staff.tile = { ...tile };
+  return true;
+}
+
+/** Positioned work can advance only at its walkable destination. */
+export function staffAtDestination(sim: ServiceHost, task: Task): boolean {
+  if (task.destination === undefined) return true;
+  const grid = activeRestaurant(sim).grid;
+  const staff = task.claimedBy !== null && hasOwn(sim.staff, task.claimedBy) ? sim.staff[task.claimedBy] : undefined;
+  return !!grid && !!staff?.tile && sameTile(staff.tile, task.destination) && isWalkable(grid, staff.tile);
+}
+
+/** Moves each assigned staff member one tile and returns claims the caller must release. */
+export function runStaffMovement(sim: ServiceHost): Task[] {
+  const grid = activeRestaurant(sim).grid;
+  const failed: Task[] = [];
+  for (const staff of sortedValues(sim.staff)) {
+    const taskId = activeTaskOf(sim.board, staff.id);
+    const task = taskId === undefined ? undefined : getTask(sim.board, taskId);
+    if (!task?.destination) {
+      delete staff.travel;
+      continue;
+    }
+    const reason = advanceTravel(grid, staff, task.id, task.destination);
+    if (reason) {
+      task.movementWarning = reason;
+      delete staff.travel;
+      failed.push(task);
+    } else if (staff.tile && sameTile(staff.tile, task.destination)) {
+      delete task.movementWarning;
+      delete staff.travel;
+    }
+  }
+  return failed;
+}
+
+function advanceTravel(
+  grid: GridState | undefined, staff: StaffMember, taskId: TaskId, destination: Tile,
+): MovementWarning | undefined {
+  const from = staff.tile;
+  if (!grid || !from || !isWalkable(grid, from)) return 'no_path';
+  if (sameTile(from, destination)) return;
+
+  if (staff.travel?.taskId !== taskId || !sameTile(staff.travel.destination, destination)) {
+    staff.travel = { taskId, destination: { ...destination }, path: [], blockedTicks: 0 };
+  }
+  const travel = staff.travel;
+  const shouldPlan = travel.blockedTicks === 0
+    ? travel.path.length === 0
+    : travel.blockedTicks % BALANCE.repathEveryTicks === 0;
+  if (shouldPlan) {
+    const path = findPath(grid, from, destination, { ignoreActorId: staff.id });
+    if (path === null && (!isWalkable(grid, destination) || canEnter(grid, destination, staff.id))) return 'no_path';
+    travel.path = path ?? [];
+  }
+
+  const next = travel.path[0];
+  if (next && occupyTile(grid, staff, next)) {
+    travel.path.shift();
+    travel.blockedTicks = 0;
+    return;
+  }
+  travel.blockedTicks += 1;
+  if (travel.blockedTicks >= BALANCE.stuckTaskTimeoutTicks) return 'stuck';
 }
 
 function heldClaim(sim: AgentHost, taskId: TaskId): HeldClaim | undefined {

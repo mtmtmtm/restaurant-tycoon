@@ -4,7 +4,8 @@
 
 import type { EmpireState } from '../empire/types';
 import type { ServiceState } from './service';
-import type { SimPhase, SimStateJSON } from './types';
+import type { MovementWarning, TaskId } from './tasks';
+import type { EntityMap, SimPhase, SimStateJSON, StaffMember } from './types';
 
 export interface SimSnapshot {
   readonly tick: number;
@@ -14,6 +15,8 @@ export interface SimSnapshot {
   readonly empire: Readonly<EmpireState>;
   /** Parties, orders, pass contents (detached). */
   readonly service: Readonly<ServiceState>;
+  readonly staff: Readonly<EntityMap<StaffMember>>;
+  readonly movementWarnings: readonly { taskId: TaskId; reason: MovementWarning }[];
 }
 
 export function buildSnapshot(state: SimStateJSON, tickHz: number): SimSnapshot {
@@ -24,6 +27,10 @@ export function buildSnapshot(state: SimStateJSON, tickHz: number): SimSnapshot 
     phase: state.phase,
     empire: cloneJSON(state.empire),
     service: cloneJSON(state.service),
+    staff: cloneJSON(state.staff),
+    movementWarnings: Object.values(state.board.tasks).flatMap((task) =>
+      task.movementWarning === undefined ? [] : [{ taskId: task.id, reason: task.movementWarning }],
+    ),
   };
 }
 

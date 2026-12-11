@@ -2,17 +2,18 @@
  * Service-day tick order:
  *   arrivals      patience, eating → pay, seat the queue (parties.ts)
  *   task_progress advance work timers, then plan the next tasks (orders.ts)
- *   movement      Task 7
+ *   movement      walk toward tasks, replan around congestion, release stuck claims
  *   assign_staff  idle staff claim open runnable tasks
  *   economy       sales/rep apply immediately on pay or leave; wages are Task 9
  *
  * Pure: no DOM, render, or UI imports.
  */
 
-import { assignAvailableStaff } from './agents';
-import { planServiceTasks, runServiceWork } from './orders';
+import { assignAvailableStaff, runStaffMovement } from './agents';
+import { planServiceTasks, requeueServiceWork, runServiceWork } from './orders';
 import { updateParties } from './parties';
 import type { ServiceHost } from './service';
+import { cancelTask } from './tasks';
 
 export const DAY_TICK_PHASES = ['arrivals', 'task_progress', 'movement', 'assign_staff', 'economy'] as const;
 
@@ -32,6 +33,10 @@ export function runDayTick(sim: ServiceHost): void {
         assignAvailableStaff(sim);
         break;
       case 'movement':
+        for (const task of runStaffMovement(sim)) {
+          if (!requeueServiceWork(sim, task.id)) cancelTask(sim, task.id);
+        }
+        break;
       case 'economy':
         break;
       default: {

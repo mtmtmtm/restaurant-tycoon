@@ -6,6 +6,7 @@
  */
 
 import { ROLES } from '../config/recipes';
+import { isTile } from './grid';
 import { hasOwn, parseLeaseKey, type LeaseKey } from './leases';
 import { getTask, isLive, type TaskBoardHost, type TaskBoardState, type TaskState } from './tasks';
 
@@ -104,6 +105,10 @@ export function assertValidTaskBoard(board: unknown): asserts board is TaskBoard
       fail(`task ${id} has bad leaseKeys`);
     }
     if (!Number.isFinite(t.createdTick) || !Number.isFinite(t.priority)) fail(`task ${id} has a bad createdTick or priority`);
+    if (hasOwn(t, 'destination') && !isTile(t.destination)) fail(`task ${id} has an invalid destination`);
+    if (hasOwn(t, 'movementWarning') && t.movementWarning !== 'no_path' && t.movementWarning !== 'stuck') {
+      fail(`task ${id} has an invalid movement warning`);
+    }
     if (hasOwn(t, 'role') && (typeof t.role !== 'string' || !hasOwn(ROLES, t.role))) {
       fail(`task ${id} has unknown role ${String(t.role)}`);
     }

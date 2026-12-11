@@ -1,5 +1,6 @@
 import { BALANCE } from '../config/balance';
 import { CATALOG, type ObjectKind } from '../config/catalog';
+import { hasOwn } from './leases';
 import type { Tile } from './types';
 
 interface FurnitureOccupant {
@@ -20,6 +21,16 @@ export function tileKey({ x, y }: Tile): string {
   return `${x},${y}`;
 }
 
+export function isTile(value: unknown): value is Tile {
+  return typeof value === 'object' && value !== null
+    && 'x' in value && Number.isSafeInteger(value.x)
+    && 'y' in value && Number.isSafeInteger(value.y);
+}
+
+export function sameTile(a: Tile, b: Tile): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
 export function createGrid(width: number, height: number, blockedTiles: readonly Tile[] = []): GridState {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 0 || height < 0) {
     throw new RangeError('Grid dimensions must be non-negative integers');
@@ -35,6 +46,36 @@ export function createGrid(width: number, height: number, blockedTiles: readonly
 
 function isInBounds(grid: GridState, { x, y }: Tile): boolean {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < grid.width && y >= 0 && y < grid.height;
+}
+
+/** Checks the sparse maps and their tile keys at the save boundary. */
+export function assertValidGrid(value: unknown, restaurantId: string): asserts value is GridState {
+  const invalid = (): never => { throw new Error(`GameSim.load: restaurant ${restaurantId} has an invalid grid`); };
+  const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const isSize = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  if (!isRecord(value)) return invalid();
+  const { width, height, blockedTerrain, furnitureByTile, actorsByTile } = value;
+  if (!isSize(width) || !isSize(height) || !isRecord(blockedTerrain) || !isRecord(furnitureByTile) || !isRecord(actorsByTile)) {
+    return invalid();
+  }
+  const validKey = (key: string): boolean => {
+    const [x, y] = key.split(',').map(Number);
+    return isSize(x) && isSize(y) && x < width && y < height && tileKey({ x, y }) === key;
+  };
+  for (const [key, blocked] of Object.entries(blockedTerrain)) {
+    if (!validKey(key) || blocked !== true) invalid();
+  }
+  for (const [key, item] of Object.entries(furnitureByTile)) {
+    if (!validKey(key) || !isRecord(item) || typeof item.id !== 'string' || typeof item.blocksPath !== 'boolean') invalid();
+  }
+  for (const [key, actors] of Object.entries(actorsByTile)) {
+    const furniture = furnitureByTile[key];
+    if (
+      !validKey(key) || hasOwn(blockedTerrain, key) || (isRecord(furniture) && furniture.blocksPath)
+      || !Array.isArray(actors) || actors.length > BALANCE.tileCapacity
+      || !actors.every((actor) => typeof actor === 'string') || new Set(actors).size !== actors.length
+    ) invalid();
+  }
 }
 
 export function isWalkable(grid: GridState, tile: Tile): boolean {

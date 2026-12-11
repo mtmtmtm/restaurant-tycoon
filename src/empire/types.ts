@@ -3,6 +3,7 @@
  * the active restaurant runs a service day. Pure data, no DOM/render imports.
  */
 
+import type { GridState } from '../sim/grid';
 import type { Inventory, StationState, TableState } from '../sim/service';
 import type { EntityId, EntityMap } from '../sim/types';
 
@@ -10,6 +11,8 @@ import type { EntityId, EntityMap } from '../sim/types';
 export interface RestaurantState {
   id: EntityId;
   name: string;
+  /** Physical floor, once a layout has been installed. */
+  grid?: GridState;
   /** Ingredients and plates; never negative. */
   inventory: Inventory;
   /** Service registry of tables (Task 8 builds it from the layout). */
