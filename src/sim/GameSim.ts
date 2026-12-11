@@ -331,6 +331,8 @@ export class GameSim {
       throw new Error(`GameSim.load: unsupported state version ${String(state.version)}`);
     }
     const next = cloneJSON(state);
+    const scalar = scalarProblem(next);
+    if (scalar) throw new Error(`GameSim.load: ${scalar}`);
     if (next.board === undefined) next.board = createTaskBoard();
     else assertValidTaskBoard(next.board);
     if (next.staff === undefined) next.staff = {};
@@ -396,6 +398,44 @@ export class GameSim {
     this.state = candidate;
     this.stream.setState(this.state.rngState);
   }
+}
+
+const PHASES: readonly SimPhase[] = ['prep', 'service', 'closing', 'summary'];
+const UINT32_MAX = 0xffffffff;
+
+const isUint32 = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= UINT32_MAX;
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * Required top-level scalars and enums (seed, tick, day, phase, RNG state,
+ * cash, reputation, active restaurant, id counters). These have no legacy
+ * defaults, so anything of the wrong type or range rejects the load before
+ * it can reach a live sim. Returns the first problem, or null.
+ */
+function scalarProblem(state: LoadableSimState): string | null {
+  const s = state as unknown as Record<string, unknown>;
+  if (!isUint32(s.seed)) return `seed is ${JSON.stringify(s.seed)}`;
+  if (typeof s.tick !== 'number' || !Number.isSafeInteger(s.tick) || s.tick < 0) return `tick is ${JSON.stringify(s.tick)}`;
+  if (typeof s.day !== 'number' || !Number.isSafeInteger(s.day) || s.day < 1) return `day is ${JSON.stringify(s.day)}`;
+  if (!PHASES.includes(s.phase as SimPhase)) return `phase is ${JSON.stringify(s.phase)}`;
+  if (!isUint32(s.rngState)) return `rngState is ${JSON.stringify(s.rngState)}`;
+  const empire = s.empire as Record<string, unknown> | null | undefined;
+  if (typeof empire !== 'object' || empire === null || Array.isArray(empire)) return 'empire is invalid';
+  if (!isFiniteNumber(empire.cash)) return `empire.cash is ${JSON.stringify(empire.cash)}`;
+  if (!isFiniteNumber(empire.sharedReputation)) return `empire.sharedReputation is ${JSON.stringify(empire.sharedReputation)}`;
+  const restaurants = empire.restaurants;
+  if (typeof restaurants !== 'object' || restaurants === null || Array.isArray(restaurants)) return 'empire.restaurants is invalid';
+  if (typeof empire.activeRestaurantId !== 'string' || !hasOwn(restaurants, empire.activeRestaurantId)) {
+    return `empire.activeRestaurantId ${JSON.stringify(empire.activeRestaurantId)} is not a restaurant`;
+  }
+  const ids = s.ids as { counters?: unknown } | null | undefined;
+  if (typeof ids !== 'object' || ids === null || typeof ids.counters !== 'object' || ids.counters === null || Array.isArray(ids.counters)) {
+    return 'ids is invalid';
+  }
+  for (const [prefix, n] of Object.entries(ids.counters)) {
+    if (typeof n !== 'number' || Number.isNaN(n) || n < 0) return `ids.counters.${prefix} is ${JSON.stringify(n)}`;
+  }
+  return null;
 }
 
 /**

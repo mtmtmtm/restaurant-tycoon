@@ -79,7 +79,9 @@ export class Autosaver {
       this.fail(err);
       return;
     }
-    this.queue = this.queue.then(() => this.store.writeEnvelope(env)).catch((err: unknown) => this.fail(err));
+    // Captured now: a clearSave issued before this write runs drops it.
+    const epoch = this.store.epoch;
+    this.queue = this.queue.then(() => this.store.writeEnvelope(env, epoch)).catch((err: unknown) => this.fail(err));
   }
 
   /** Resolves when every queued write has finished (or failed). */
@@ -89,6 +91,10 @@ export class Autosaver {
 
   private fail(err: unknown): void {
     this.lastError = err;
-    this.onError?.(err);
+    try {
+      this.onError?.(err);
+    } catch {
+      // An observer that throws must not reject the queue and stall later saves.
+    }
   }
 }
