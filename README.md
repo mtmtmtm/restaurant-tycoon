@@ -18,29 +18,47 @@ React HUD and an imperative Three.js renderer consume snapshots.
 | `npm run preview` | Serve the production build locally   |
 | `npm test`        | Run the headless Vitest suite        |
 
-## Renderer demo checklist
+## How to play
 
-Run `npm run dev` and open the local URL in a WebGL 2 browser. The demo
-opens the starter restaurant just after its first party arrives. Reload
-the page to see the opening scene again.
+Run `npm run dev` and open the local URL in a WebGL 2 browser.
 
-- [ ] Check the cream dining tiles, sea-glass kitchen tiles, and low divider
-  with a serving counter and an open doorway.
-- [ ] Check that wood tables with coral seats, the entrance mat, the potted plant,
-  and kitchen appliances read as distinct pieces of box furniture.
-- [ ] Look for large-headed chibi staff in teal vests, cream sleeves, and coral
-  bows. Guests wear berry sweaters. Watch staff move between work tiles.
-- [ ] Watch the amber bar over an unserved party shrink as it waits. The bar
-  disappears when the party is served or leaves.
-- [ ] Drag with the mouse or one finger to pan. Scroll or use a two-finger pinch
-  to zoom. The camera angle stays fixed. Reload the page and check the fitted
-  view at different window sizes.
-- [ ] Click or tap the entrance mat to see tile `(6, 10)` in the footer. Pan
-  and zoom, then pick the same tile again. Click outside the floor to clear
-  the readout.
+**Title.** Sea Glass Canteen offers Continue when a save is already on this
+browser, and New game either way. Continue loads that save. If the save cannot
+be read, the message stays on the title screen and the save is left in place
+until you choose New game, which replaces it. New game also starts the autosave.
 
-The floor colors are inferred from furniture and the divider. Guests are
-drawn at their assigned table or at the entrance based on queue order.
+**Prep (before the doors open).** The Prepare panel edits the active restaurant:
+
+- Inspect, place, move, rotate, or remove furniture. Pick a piece and a
+  rotation, then tap a floor tile. A refused edit lists every reason.
+- Hire or fire chefs, waiters, and cleaners. Buy ingredient portions. Repair
+  worn or broken stations.
+- Set the day's hours (seconds after open; 300 seconds is five minutes at 1×)
+  and read the guest forecast. Apply hours before Open day.
+- Switch the active restaurant, or unlock a second location once the campaign
+  gates are met. Open day starts service.
+
+**Service.** Pause, or run at 1×, 2×, or 4× (Space, and the 1 / 2 / 3 keys,
+when you are not typing in a field). Close doors ends arrivals early; guests
+already inside still finish. Tap a tile, a guest, or a staff member to inspect
+them. The inspector lists patience, blocked orders, broken or worn equipment,
+full tiles, and jobs that have no path or are stuck. Choose a person and a job,
+then Reassign. Set priority when you want a job to run ahead of the others
+(higher first).
+
+**Summary.** The day report shows guests, revenue, wages, and any other costs.
+A second-location purchase is labeled on its own line. Next day returns to prep.
+The game saves after commands, when the phase changes, and on a timer during
+service.
+
+**Camera.** Drag with the mouse or one finger to pan. Scroll or pinch to zoom.
+Reset view clears pan and returns zoom to the fitted floor. A short press
+selects or places; a longer move pans. The camera angle stays fixed.
+
+The floor is still the isometric view: cream dining tiles, sea-glass kitchen
+tiles, box furniture, and chibi staff in teal vests. Guests wear berry
+sweaters. An amber bar over a waiting party shrinks until they are served or
+they leave.
 
 ## Configuration
 
