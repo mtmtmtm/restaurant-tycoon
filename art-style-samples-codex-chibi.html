@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sea Glass Canteen · Chibi art chooser</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--foreground, #253a38); font: 15px/1.45 var(--font-sans, system-ui, sans-serif); }
+  main { max-width: 980px; margin-inline: auto; }
+  h1 { margin: 0; font-size: clamp(1.5rem, 4.5vw, 2rem); line-height: 1.15; letter-spacing: -.035em; }
+  .intro { margin: 5px 0 16px; color: var(--muted-foreground, #506963); }
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; min-inline-size: 0; border: 0; }
+  .sample { min-width: 0; display: block; padding: 7px; border: 1px solid var(--border, #c1d5cf); border-radius: var(--radius, 12px); background: var(--card, #f6faf8); cursor: pointer; }
+  .sample:hover { border-color: var(--primary, #47776c); }
+  .sample:has(input:checked) { border-color: var(--primary, #47776c); box-shadow: inset 0 0 0 1px var(--primary, #47776c); }
+  .sample:has(input:focus-visible) { outline: 2px solid var(--ring, #47776c); outline-offset: 2px; }
+  canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; border-radius: 6px; background: #dfefec; }
+  .caption { display: flex; gap: 8px; align-items: center; min-height: 29px; margin: 5px 3px 0; }
+  input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary, #47776c); }
+  .letter { margin-right: 4px; font: 700 .88em var(--font-mono, monospace); }
+  .note { display: block; margin: 0 3px 4px 27px; color: var(--muted-foreground, #506963); font-size: .875rem; line-height: 1.35; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 570px) { .gallery { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sea Glass Canteen</h1>
+  <p class="intro">Choose a character style for the dining room.</p>
+  <fieldset class="gallery">
+    <legend class="sr-only">Preferred chibi character style</legend>
+    <label class="sample">
+      <canvas id="scene-M" width="288" height="182" role="img" aria-label="Broad, blocky heads with short bodies and a square-edged waiter apron. An amber patience bar floats above the seated guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="M" aria-labelledby="title-M" aria-describedby="note-M"><strong id="title-M"><span class="letter">M</span>Extra-Chunky</strong></span>
+      <span class="note" id="note-M">The widest heads, stubby limbs and bold outlines.</span>
+    </label>
+    <label class="sample">
+      <canvas id="scene-N" width="288" height="182" role="img" aria-label="Round heads, soft shading, curled hair and blush on both faces. An amber patience bar floats above the seated guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="N" aria-labelledby="title-N" aria-describedby="note-N"><strong id="title-N"><span class="letter">N</span>Soft Round</strong></span>
+      <span class="note" id="note-N">Rounded silhouettes, curled hair and rosy cheeks.</span>
+    </label>
+    <label class="sample">
+      <canvas id="scene-O" width="288" height="182" role="img" aria-label="Oversized heads with swept hair, narrow shoulders and slightly longer legs. An amber patience bar floats above the seated guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="O" aria-labelledby="title-O" aria-describedby="note-O"><strong id="title-O"><span class="letter">O</span>Tall Chibi</strong></span>
+      <span class="note" id="note-O">Big heads with longer legs and a narrower silhouette.</span>
+    </label>
+    <label class="sample">
+      <canvas id="scene-P" width="288" height="182" role="img" aria-label="The waiter has a dark vest, white sleeves and a coral bow tie. The guest wears a cozy rose sweater. An amber patience bar floats above the seated guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="P" aria-labelledby="title-P" aria-describedby="note-P"><strong id="title-P"><span class="letter">P</span>Service Uniform</strong></span>
+      <span class="note" id="note-P">A dark vest, white sleeves and a coral bow tie.</span>
+    </label>
+  </fieldset>
+</main>
+<script>
+"use strict";
+
+const seaGlass = {
+  ground: '#dfefec', grain: '#d5e8e4', haze: '#cfdfda', line: '#3d5555',
+  floor: ['#e8ddc7', '#eee4d1', '#e8dfcd'], kitchen: ['#9dbfba', '#aecbc3'], seam: '#c5b9a5', fleck: '#f5ecd9',
+  wall: ['#e9e6d1', '#d3dbc7', '#94aea4'], frame: '#658b83', sky: '#b3d7d6', view: '#87adaa', sun: '#faf0c9',
+  wood: ['#deb99a', '#b98571', '#99665f'], metal: ['#cdd8c8', '#6f9e95', '#4f7975'],
+  fabric: ['#ebac9d', '#b77268', '#8c5958'], leaf: ['#5f9174', '#9dba82'],
+  cream: '#fff7de', guest: '#a34753', apron: '#2c6168', highlight: '#f0d6b0'
+};
+
+function drawRoom(canvas, p, treatment) {
+  const ctx = canvas.getContext('2d');
+  const plot = (x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), w, h);
+  };
+  const iso = (x, y, z = 0) => [144 + (x - y) * 14, 57 + (x + y) * 7 - z];
+
+  // Scan-convert the planes so every edge is a staircase of whole pixels.
+  function polygon(points, color) {
+    const heights = points.map(([, y]) => y);
+    ctx.fillStyle = color;
+    for (let row = Math.floor(Math.min(...heights)); row < Math.max(...heights); row++) {
+      const intersections = [];
+      const mid = row + .5;
+      for (let i = 0; i < points.length; i++) {
+        const [ax, ay] = points[i];
+        const [bx, by] = points[(i + 1) % points.length];
+        if ((ay <= mid && by > mid) || (by <= mid && ay > mid)) {
+          intersections.push(ax + (mid - ay) * (bx - ax) / (by - ay));
+        }
+      }
+      intersections.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < intersections.length; i += 2) {
+        const left = Math.ceil(intersections[i] - .5);
+        const right = Math.ceil(intersections[i + 1] - .5);
+        ctx.fillRect(left, row, right - left, 1);
+      }
+    }
+  }
+
+  const plane = (corners, color) => polygon(corners.map(point => iso(...point)), color);
+  const flat = (x, y, w, d, z, color) => plane([[x,y,z], [x+w,y,z], [x+w,y+d,z], [x,y+d,z]], color);
+  const front = (x, y, w, bottom, top, color) => plane([[x,y,bottom], [x+w,y,bottom], [x+w,y,top], [x,y,top]], color);
+  const side = (x, y, d, bottom, top, color) => plane([[x,y,bottom], [x,y+d,bottom], [x,y+d,top], [x,y,top]], color);
+  function block(x, y, w, d, low, high, [top, face, right]) {
+    front(x, y+d, w, low, high, face);
+    side(x+w, y, d, low, high, right);
+    flat(x, y, w, d, high, top);
+  }
+
+  let seed = 48271;
+  function noise() {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  function flecks(count, x, y, width, height, color) {
+    for (let i = 0; i < count; i++) {
+      plot(x + noise() * width, y + noise() * height, 1 + (i % 5 === 0), 1, color);
+    }
+  }
+
+  plot(0, 0, canvas.width, canvas.height, p.ground);
+  flecks(600, 1, 1, 286, 180, p.grain);
+  flat(.15, .15, 8.3, 8.3, -7, p.haze);
+  block(0, 0, 8, 8, -6, 0, [p.seam, p.wall[2], p.line]);
+
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const variant = (x * 7 + y * 5) % 3;
+      const tile = y < 2 ? p.kitchen[(x + y) % 2] : p.floor[variant];
+      flat(x+.04, y+.04, .94, .94, 0, tile);
+      flat(x+.12, y+.11, .54, .09, 0, y < 2 ? p.kitchen[x % 2] : p.fleck);
+    }
+  }
+
+  // The back and left cutaway walls. Their fittings sit in the same planes.
+  front(0, 0, 8, 0, 38, p.wall[0]);
+  side(0, 0, 8, 0, 38, p.wall[1]);
+  flat(0, 0, 8.15, .17, 38, p.wall[2]);
+  flat(0, .17, .17, 7.98, 38, p.wall[2]);
+  front(0, .04, 8, 0, 8, p.wall[2]);
+  side(.04, 0, 8, 0, 8, p.wall[2]);
+  front(0, .05, 8, 8, 10, p.wall[1]);
+  side(.05, 0, 8, 8, 10, p.wall[0]);
+  for (let x = .25; x < 7.8; x += .55) front(x, .06, .035, 0, 8, p.wall[1]);
+  for (let y = .3; y < 7.8; y += .55) side(.06, y, .035, 0, 8, p.wall[1]);
+
+  // Recessed window, glazing, and sill.
+  side(.08, 1.55, 3.23, 13, 34, p.frame);
+  side(.09, 1.7, 2.93, 15, 32, p.sky);
+  side(.10, 1.72, 2.9, 15, 19, p.view);
+  side(.10, 2.02, .53, 17, 21, p.view);
+  side(.10, 3.52, .83, 17, 22, p.view);
+  side(.11, 2.28, .31, 24, 28, p.sun);
+  side(.12, 3.07, .10, 15, 32, p.frame);
+  side(.12, 1.7, 2.93, 21, 22, p.frame);
+  block(.04, 1.49, .28, 3.32, 12, 14, [p.highlight,p.frame,p.wall[2]]);
+
+  const [lampX, lampY] = iso(.24, 5.67, 26);
+  plot(lampX, lampY-5, 2, 5, p.frame);
+  plot(lampX-2, lampY-1, 6, 2, p.frame);
+  plot(lampX-3, lampY+1, 8, 3, p.highlight);
+  plot(lampX-4, lampY+3, 10, 2, p.cream);
+  plot(lampX-2, lampY+5, 6, 1, p.frame);
+
+  // Prep wall tile, shelf, jars and hood.
+  front(2.15, .04, 4.8, 10, 23, p.wall[1]);
+  for (let x = 2.25; x < 6.9; x += .36) {
+    front(x, .06, .028, 10, 16, p.wall[2]);
+    front(x+.17, .06, .028, 17, 23, p.wall[2]);
+  }
+  front(2.15, .07, 4.8, 16, 17, p.wall[2]);
+  block(.75, .03, 1.08, .38, 23, 25, p.wood);
+  block(.88, .10, .26, .23, 25, 31, [p.cream,p.fabric[0],p.fabric[1]]);
+  block(1.38, .13, .25, .20, 25, 29, [p.cream,p.guest,p.wood[2]]);
+  block(2.45, .04, 1.40, .34, 27, 33, p.metal);
+  block(2.21, .13, 1.88, .67, 23, 27, p.metal);
+  front(2.42, .82, 1.46, 23, 24, p.line);
+  block(5.35, .04, 1.30, .38, 26, 28, p.wood);
+  for (let x of [5.46, 5.73, 6.00]) block(x, .13, .18, .20, 28, 31, [p.cream,p.metal[0],p.metal[2]]);
+
+  // Cast shadows provide grounding without competing with the meter.
+  ctx.globalAlpha = .22;
+  flat(.6, 5.62, .9, .94, 0, p.line);
+  flat(2.25, .56, 2, 1.63, 0, p.line);
+  flat(4.35, .64, 2.6, 1.47, 0, p.line);
+  flat(2.4, 5.85, 1.1, 1.1, 0, p.line);
+  flat(3.00, 3.85, 2.5, 2.1, 0, p.line);
+  flat(5.43, 4.02, 1.05, 1.06, 0, p.line);
+  flat(7.16, 3.07, .70, .73, 0, p.line);
+  ctx.globalAlpha = 1;
+
+  block(2.31, .54, 1.62, 1.20, 0, 15, p.metal);
+  front(2.51, 1.75, 1.23, 2, 10, p.line);
+  front(2.65, 1.76, .96, 3, 8, p.metal[2]);
+  front(2.66, 1.77, .92, 8, 9, p.metal[0]);
+  for (let x of [2.57, 2.88, 3.19, 3.50]) front(x, 1.77, .13, 11, 13, p.line);
+  flat(2.51, .62, 1.27, .95, 15, p.line);
+  flat(2.60, .70, .48, .41, 16, p.metal[2]);
+  flat(3.23, 1.06, .40, .38, 16, p.metal[2]);
+  block(2.63, .73, .40, .37, 16, 21, [p.cream,p.metal[0],p.metal[2]]);
+  flat(2.76, .83, .15, .14, 22, p.line);
+  flat(3.56, 1.16, .26, .10, 16, p.metal[0]);
+
+  block(4.23, .61, 2.30, 1.22, 0, 12, p.wood);
+  front(4.41, 1.84, 1.94, 2, 9, p.wood[2]);
+  front(4.52, 1.86, 1.71, 3, 8, p.wood[1]);
+  front(4.75, 1.87, .27, 6, 7, p.highlight);
+  front(5.85, 1.87, .27, 6, 7, p.highlight);
+  block(4.18, .56, 2.40, 1.33, 12, 15, [p.metal[0],p.wood[1],p.wood[2]]);
+  flat(4.83, .82, 1.04, .69, 16, p.frame);
+  flat(5.56, .92, .17, .39, 17, p.cream);
+  flat(5.55, .94, .16, .15, 18, p.guest);
+  flat(4.96, .92, .44, .46, 17, p.cream);
+  flat(5.04, .99, .27, .30, 18, p.leaf[0]);
+  flat(5.08, 1.04, .16, .20, 19, p.highlight);
+
+  block(.52, 5.79, .72, .66, 0, 5, p.wood);
+  block(.46, 5.74, .83, .76, 5, 8, [p.frame,p.guest,p.wood[2]]);
+  const [plantX, plantY] = iso(.88, 6.06, 8);
+  const plant = [
+    '......l.......', '..l...LL..l...', '..LL..LL.LL...', '...LL.LLLLL...',
+    '....L.LLLL....', 'll...LLL....l.', '.LLLLLLLLLLLL.', '...LLLLLLLL...',
+    '.....LLLL.....', '......LL......', '......L.......'
+  ];
+  sprite(plantX - 7, plantY - 10, plant, {l:p.leaf[1], L:p.leaf[0]});
+
+  function chair(x, y, farSide) {
+    for (let dx of [.05,.67]) for (let dy of [.06,.65]) block(x+dx, y+dy, .13, .14, 0, 7, p.wood);
+    block(x, y, .86, .84, 6, 8, p.wood);
+    block(x+.05, y+.05, .75, .73, 8, 10, p.fabric);
+    const back = x + (farSide ? .69 : .05);
+    block(back, y, .15, .83, 9, 17, p.wood);
+    block(back-.02, y+.04, .18, .74, 13, 19, p.fabric);
+  }
+
+  chair(5.37, 4.02, true);
+  for (let dx of [.13,1.69]) for (let dy of [.11,1.20]) block(3.02+dx,3.84+dy,.17,.17,0,14,p.wood);
+  block(2.96,3.78,2.07,1.63,13,16,p.wood);
+  flat(3.13,3.90,1.66,.13,17,p.highlight);
+  for (let x of [3.26,4.24]) {
+    flat(x,4.18,.53,.57,17,p.fabric[1]);
+    flat(x+.07,4.23,.38,.41,18,p.cream);
+    flat(x+.16,4.31,.22,.24,18,p.metal[0]);
+  }
+  block(3.78,4.04,.18,.19,16,20,[p.cream,p.fabric[0],p.fabric[2]]);
+  flat(3.78,4.06,.19,.17,22,p.leaf[0]);
+  chair(2.39, 5.63, false);
+
+
+  function sprite(x, y, rows, colors) {
+    rows.forEach((row, dy) => [...row].forEach((symbol, dx) => {
+      if (symbol !== ".") plot(x+dx, y+dy, 1, 1, colors[symbol]);
+    }));
+  }
+
+  const [waiterX, waiterY] = iso(7.51, 3.43);
+  const [guestX, guestY] = iso(5.80, 4.47, 2);
+  drawPerson(Math.round(guestX), Math.round(guestY), true);
+  drawPerson(Math.round(waiterX), Math.round(waiterY), false);
+
+  // The same patience meter and fill level make the sprites easy to compare.
+  const meterX = Math.round(guestX) - 18;
+  const meterY = Math.round(guestY) - 55;
+  plot(meterX+1, meterY, 34, 10, "#344449");
+  plot(meterX, meterY+1, 36, 8, "#344449");
+  plot(meterX+1, meterY+1, 34, 8, "#fcf2d7");
+  plot(meterX+2, meterY+2, 32, 6, "#344449");
+  sprite(meterX+4, meterY+2, ["HHH","H.H",".H.","H.H","HHH"], { H: "#fcf2d7" });
+  plot(meterX+10, meterY+3, 22, 4, "#697679");
+  plot(meterX+10, meterY+3, 12, 4, "#e6a954");
+  plot(meterX+10, meterY+3, 12, 1, "#ffd483");
+  plot(meterX+17, meterY+10, 3, 1, "#344449");
+  plot(meterX+18, meterY+11, 1, 1, "#344449");
+
+  function drawPerson(x, y, seated) {
+    const { outline, headWidth, headHeight, body, headShape } = treatment;
+    const color = seated ? treatment.guest : treatment.waiter;
+    const bodyHeight = seated ? body.seated : body.standing;
+    const shoulderY = y - bodyHeight;
+    const bodyWidth = seated ? body.guestWidth : body.waiterWidth;
+    const half = Math.floor(bodyWidth / 2);
+    const shape = (points, fill) => polygon(points.map(([dx, dy]) => [x+dx, shoulderY+dy]), fill);
+    const detail = (dx, dy, w, h, fill) => plot(x+dx, shoulderY+dy, w, h, fill);
+
+    if (seated) {
+      // Bent knee over the front of the chair, with the second shoe tucked back.
+      shape([[-half,7],[half-1,7],[half,bodyHeight-4],[0,bodyHeight-3],[-4,bodyHeight],[-11,bodyHeight],[-13,bodyHeight-2],[-13,bodyHeight-5],[-9,bodyHeight-7]], outline);
+      shape([[-half,8],[half-2,8],[half-1,bodyHeight-5],[0,bodyHeight-4],[-5,bodyHeight-5],[-11,bodyHeight-4],[-11,bodyHeight-5],[-8,bodyHeight-7]], color.trousers);
+      detail(-12,bodyHeight-3,5,1,color.shoe);
+      detail(1,bodyHeight-4,3,1,color.shoe);
+    } else {
+      shape([[-half+2,7],[half-1,7],[half,bodyHeight-1],[half+1,bodyHeight],[half+1,bodyHeight+2],[0,bodyHeight+2],[-1,bodyHeight-4],[-2,bodyHeight+1],[-half-3,bodyHeight+1],[-half-3,bodyHeight-1],[-half-1,bodyHeight-2]], outline);
+      shape([[-half+1,8],[half-2,8],[half-1,bodyHeight-2],[1,bodyHeight-2],[0,bodyHeight-5],[-2,bodyHeight-5],[-3,bodyHeight-2],[-half,bodyHeight-2]], color.trousers);
+      detail(-half-2,bodyHeight-1,5,1,color.shoe);
+      detail(1,bodyHeight,half-1,1,color.shoe);
+    }
+
+    shape([[-half+2,-2],[half-2,-2],[half+1,1],[half+1,8],[half-1,10],[-half,10],[-half-2,8],[-half-2,1]], outline);
+    shape([[-half+2,-1],[half-2,-1],[half,1],[half,7],[half-1,9],[-half,9],[-half-1,7],[-half-1,2]], color.shirt);
+    shape([[half-2,1],[half,2],[half,7],[half-1,9],[half-4,9],[half-3,7]], color.shirtShade);
+
+    if (seated) {
+      shape([[-half-1,2],[-half+2,3],[-half+1,6],[-half-3,8],[-half-7,8],[-half-8,6],[-half-6,4],[-half-4,4]], outline);
+      shape([[-half-1,3],[-half,4],[-half-1,6],[-half-4,7],[-half-5,5]], color.shirtShade);
+      detail(-half-7,5,3,2,color.skin);
+      detail(-half+3,3,4,1,color.trim);
+      detail(-half+2,8,half,1,color.shirtShade);
+      if (treatment.id === "P") {
+        detail(-half+2,6,6,1,color.trim);
+        detail(-half+3,8,6,1,color.trim);
+      }
+    } else {
+      if (treatment.id === "P") {
+        shape([[-half+2,-1],[-half+5,2],[-1,0],[half-4,-1],[half-2,2],[half-2,8],[0,10],[-2,9],[-5,10],[-half+1,8],[-half+1,1]], color.vest);
+        shape([[-half+2,0],[2,0],[1,2],[-3,6],[-6,3]], p.cream);
+        shape([[-7,2],[-4,3],[0,2],[0,5],[-4,4],[-7,5]], color.trim);
+        detail(half-2,3,2,4,color.shirt);
+        detail(-3,6,1,1,p.highlight);
+        detail(-3,8,1,1,p.highlight);
+      } else {
+        detail(-half+3,0,1,3,color.vest);
+        detail(half-3,0,1,3,color.vest);
+        shape([[-half+2,2],[half-2,2],[half-2,6],[half,9],[half-1,10],[-half,10],[-half+1,7]], color.vest);
+        detail(-3,6,5,1,color.trim);
+        detail(1,7,1,2,color.trim);
+      }
+      shape([[-half-1,3],[-half+2,4],[-half+1,7],[-half-4,8],[-half-8,6],[-half-8,3],[-half-5,2]], outline);
+      shape([[-half-2,4],[-half,5],[-half-2,7],[-half-4,7],[-half-7,5],[-half-7,4]], color.shirt);
+      detail(-half-7,4,3,2,color.skin);
+    }
+
+    // Each head uses an independently drawn contour and hairline.
+    const headTop = shoulderY - headHeight + 2;
+    const headLeft = x - Math.floor(headWidth / 2) - 1;
+    const headPoint = ([dx, dy]) => [
+      headLeft + Math.round(dx * headWidth / 24),
+      headTop + Math.round(dy * headHeight / 22)
+    ];
+    const tuft = (points, fill) => polygon(points.map(headPoint), fill);
+    const pixel = (dx, dy, w, h, fill) => {
+      const [px, py] = headPoint([dx, dy]);
+      plot(px, py, w, h, fill);
+    };
+
+    tuft(headShape.outer, outline);
+    tuft(headShape.hair, color.hair);
+    tuft(headShape.glint, color.hairLight);
+    tuft(headShape.face, color.skin);
+    tuft([[3,15],[6,18],[13,19],[17,17],[20,13],[21,13],[20,17],[18,20],[12,21],[7,21],[4,19]], color.skinShade);
+    tuft([[17,13],[20,12],[21,14],[20,17],[17,17]], color.skin);
+    pixel(19,14,1,1,color.skinShade);
+    pixel(5,12,2,1,color.eye);
+    pixel(5,13,1,2,color.eye);
+    pixel(11,12,2,1,color.eye);
+    pixel(11,13,2,treatment.id === "N" ? 3 : 2,color.eye);
+    pixel(11,13,1,1,p.cream);
+    pixel(4,15,2,1,color.blush);
+    pixel(13,15,3,1,color.blush);
+    pixel(7,15,1,1,color.skinShade);
+    pixel(8,17,3,1,color.smile);
+    pixel(9,18,1,1,color.smile);
+
+    if (seated) {
+      tuft(headShape.lock, color.hair);
+      pixel(17,10,2,2,color.trim);
+      pixel(18,10,1,1,p.cream);
+    } else if (treatment.id === "P") {
+      tuft([[3,5],[5,3],[17,3],[21,5],[21,7],[4,7]], color.vest);
+      tuft([[4,4],[6,2],[16,2],[20,4],[20,5],[4,5]], color.shirtShade);
+      pixel(5,5,14,1,p.cream);
+      pixel(3,7,11,1,color.vest);
+    }
+
+    if (!seated) {
+      const trayX = x - half - 13;
+      plot(trayX-1, shoulderY+1, 16, 2, outline);
+      plot(trayX+1, shoulderY+1, 12, 1, p.metal[0]);
+      plot(trayX+2, shoulderY-1, 7, 2, p.frame);
+      plot(trayX+3, shoulderY-2, 5, 2, p.cream);
+      plot(trayX+4, shoulderY-3, 3, 1, p.fabric[1]);
+      plot(trayX+10, shoulderY-4, 3, 5, p.wall[2]);
+      plot(trayX+10, shoulderY-4, 2, 3, p.cream);
+    }
+  }
+}
+
+const waiterColors = {
+  skin: "#d79c72", skinShade: "#b57458", blush: "#c77e6b", smile: "#914e50",
+  eye: "#3a3035", hair: "#4c3838", hairLight: "#805748",
+  shirt: "#fff0d0", shirtShade: "#bec6b3", vest: "#2c6168",
+  trim: "#8fbdb0", trousers: "#43444d", shoe: "#7a7775"
+};
+const guestColors = {
+  skin: "#efba8e", skinShade: "#d09273", blush: "#db8e79", smile: "#a85d63",
+  eye: "#3a3035", hair: "#52333d", hairLight: "#925f5a",
+  shirt: "#a34753", shirtShade: "#773d49", trim: "#e7a093",
+  trousers: "#5a596b", shoe: "#8b8592"
+};
+
+const treatments = [
+  {
+    id: "M", outline: "#38333c", headWidth: 30, headHeight: 25,
+    body: { seated: 15, standing: 16, guestWidth: 15, waiterWidth: 16 },
+    waiter: waiterColors,
+    guest: guestColors,
+    headShape: {
+      outer: [[0,7],[2,7],[2,4],[5,4],[5,2],[8,2],[8,0],[17,0],[17,2],[21,2],[21,5],[23,5],[23,7],[24,7],[24,16],[22,16],[22,19],[19,19],[19,21],[15,21],[15,22],[7,22],[7,21],[4,21],[4,19],[2,19],[2,16],[0,16]],
+      hair: [[1,8],[3,8],[3,5],[6,5],[6,3],[9,3],[9,1],[16,1],[16,3],[20,3],[20,6],[22,6],[22,8],[23,8],[23,15],[21,16],[20,19],[15,21],[7,21],[3,18],[1,15]],
+      glint: [[4,6],[7,6],[7,4],[10,4],[10,3],[16,3],[19,5],[15,5],[15,6],[8,6],[8,8],[4,9]],
+      face: [[2,11],[6,11],[6,10],[9,10],[9,9],[13,9],[13,8],[16,8],[16,10],[18,10],[18,13],[21,12],[22,14],[21,17],[19,17],[17,20],[14,21],[7,21],[4,19],[3,17],[2,16]],
+      lock: [[18,7],[21,8],[22,11],[21,13],[19,13],[18,16],[17,13],[17,10]]
+    }
+  },
+  {
+    id: "N", outline: "#5b4146", headWidth: 26, headHeight: 24,
+    body: { seated: 15, standing: 17, guestWidth: 15, waiterWidth: 15 },
+    waiter: { ...waiterColors, hair: "#674641", hairLight: "#a36d52", blush: "#e08e80", vest: "#438481", trim: "#b3d4bb" },
+    guest: { ...guestColors, hair: "#704447", hairLight: "#b37365", blush: "#ed968e", shirt: "#a35763", shirtShade: "#844957" },
+    headShape: {
+      outer: [[0,10],[1,6],[4,3],[7,1],[11,0],[16,0],[19,1],[22,3],[24,7],[24,15],[22,19],[19,21],[15,22],[7,22],[3,20],[1,17],[0,14]],
+      hair: [[1,10],[2,6],[5,3],[11,1],[16,1],[20,3],[23,7],[23,15],[21,19],[16,21],[7,21],[3,19],[1,15]],
+      glint: [[3,7],[5,4],[11,2],[16,2],[19,4],[14,4],[11,5],[10,7],[7,8],[5,7],[7,5]],
+      face: [[2,10],[5,11],[8,10],[11,7],[12,9],[10,10],[14,10],[17,8],[18,11],[20,11],[22,13],[21,17],[18,20],[15,21],[7,21],[4,19],[2,16]],
+      lock: [[16,7],[19,6],[21,8],[21,12],[20,14],[17,15],[16,14],[18,12],[18,10],[17,10]]
+    }
+  },
+  {
+    id: "O", outline: "#3d3641", headWidth: 23, headHeight: 24,
+    body: { seated: 19, standing: 23, guestWidth: 13, waiterWidth: 14 },
+    waiter: { ...waiterColors, hair: "#49323c", hairLight: "#73515b", vest: "#326d70" },
+    guest: { ...guestColors, hair: "#61414e", hairLight: "#95716b", shirt: "#ae5362" },
+    headShape: {
+      outer: [[0,11],[1,7],[3,4],[6,4],[5,2],[11,2],[14,0],[19,1],[22,3],[24,8],[24,15],[22,18],[19,21],[13,22],[7,22],[3,19],[1,16]],
+      hair: [[1,11],[3,6],[9,4],[8,3],[12,3],[15,1],[19,2],[22,5],[23,9],[23,15],[21,18],[17,21],[8,21],[4,19],[2,16]],
+      glint: [[4,7],[9,5],[13,4],[16,2],[19,3],[17,4],[14,6],[8,7],[5,9]],
+      face: [[2,12],[6,10],[11,9],[15,6],[16,9],[18,11],[20,11],[22,13],[21,17],[18,20],[13,21],[7,21],[4,18],[2,16]],
+      lock: [[16,6],[20,8],[22,11],[21,14],[18,16],[17,20],[16,16],[17,12]]
+    }
+  },
+  {
+    id: "P", outline: "#38323b", headWidth: 25, headHeight: 23,
+    body: { seated: 17, standing: 20, guestWidth: 16, waiterWidth: 18 },
+    waiter: { ...waiterColors, shirt: "#fff7e4", shirtShade: "#bbceca", vest: "#273f4e", trim: "#cf6f68", trousers: "#394450" },
+    guest: { ...guestColors, hair: "#563946", hairLight: "#936167", shirt: "#a05266", shirtShade: "#783d53" },
+    headShape: {
+      outer: [[0,9],[1,6],[4,3],[8,1],[15,0],[20,2],[23,5],[24,8],[24,15],[22,18],[18,21],[14,22],[7,22],[3,20],[1,16]],
+      hair: [[1,9],[3,5],[8,2],[15,1],[19,3],[22,6],[23,9],[23,15],[21,17],[18,20],[14,21],[7,21],[3,18]],
+      glint: [[3,7],[6,4],[12,2],[16,2],[19,4],[14,4],[10,6],[6,8]],
+      face: [[2,10],[7,10],[12,8],[16,7],[16,9],[18,11],[20,11],[22,14],[21,17],[18,19],[14,21],[7,21],[4,19],[2,16]],
+      lock: [[17,6],[21,7],[22,11],[21,13],[18,13],[18,16],[17,17],[16,13],[17,11]]
+    }
+  }
+];
+
+for (const treatment of treatments) {
+  drawRoom(document.getElementById("scene-" + treatment.id), seaGlass, treatment);
+}
+</script>
+</body>
+</html>

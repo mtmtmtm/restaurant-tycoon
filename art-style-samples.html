@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Restaurant art style samples</title>
+<style>
+  :root {
+    --gap: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .intro {
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  @media (min-width: 640px) {
+    .grid { grid-template-columns: 1fr 1fr; }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .label strong {
+    font-size: 15px;
+  }
+  .tag {
+    font-size: 11px;
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .tag.alt {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .desc {
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.4;
+    margin: 0;
+  }
+  canvas {
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border-radius: calc(var(--radius) - 4px);
+    border: 1px solid var(--border);
+    background: #1a1512;
+  }
+  .pick {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--accent-foreground, var(--foreground));
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <p class="intro">Four look directions for the isometric restaurant. Same scene (floor, table, stove, waiter, guest). Pick a letter — pixel is fully compatible with the box→sprite pipeline.</p>
+    <div class="grid">
+      <div class="card">
+        <div class="label">
+          <strong>A · Warm cozy pixel</strong>
+          <span class="tag">Pixel</span>
+        </div>
+        <canvas id="a" width="320" height="200"></canvas>
+        <p class="desc">Soft Stardew-like pixels, warm browns and cream, chunky tiles. Readable at game scale.</p>
+        <div class="pick">Choose A</div>
+      </div>
+      <div class="card">
+        <div class="label">
+          <strong>B · Crisp 16-bit pixel</strong>
+          <span class="tag">Pixel</span>
+        </div>
+        <canvas id="b" width="320" height="200"></canvas>
+        <p class="desc">Sharper SNES-era pixels, higher contrast outlines, terracotta accents on cream floor.</p>
+        <div class="pick">Choose B</div>
+      </div>
+      <div class="card">
+        <div class="label">
+          <strong>C · Paper cutout</strong>
+          <span class="tag alt">Non-pixel</span>
+        </div>
+        <canvas id="c" width="320" height="200"></canvas>
+        <p class="desc">Hand-torn paper shapes, soft grain, no pixel grid — earlier brief direction.</p>
+        <div class="pick">Choose C</div>
+      </div>
+      <div class="card">
+        <div class="label">
+          <strong>D · Pixel + paper hybrid</strong>
+          <span class="tag">Hybrid</span>
+        </div>
+        <canvas id="d" width="320" height="200"></canvas>
+        <p class="desc">Pixel characters/props on a paper-textured floor — busy sim stays readable, still warm.</p>
+        <div class="pick">Choose D</div>
+      </div>
+    </div>
+  </div>
+<script>
+function iso(x, y, z, tw, th) {
+  return { x: (x - y) * (tw / 2), y: (x + y) * (th / 2) - z * th };
+}
+
+function drawDiamond(ctx, x, y, tw, th, fill, stroke) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - th / 2);
+  ctx.lineTo(x + tw / 2, y);
+  ctx.lineTo(x, y + th / 2);
+  ctx.lineTo(x - tw / 2, y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function drawBlock(ctx, gx, gy, gz, w, d, h, colors, tw, th, ox, oy, outline) {
+  // top
+  const t0 = iso(gx, gy, gz + h, tw, th);
+  const t1 = iso(gx + w, gy, gz + h, tw, th);
+  const t2 = iso(gx + w, gy + d, gz + h, tw, th);
+  const t3 = iso(gx, gy + d, gz + h, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + t0.x, oy + t0.y);
+  ctx.lineTo(ox + t1.x, oy + t1.y);
+  ctx.lineTo(ox + t2.x, oy + t2.y);
+  ctx.lineTo(ox + t3.x, oy + t3.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.top;
+  ctx.fill();
+  if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = 1; ctx.stroke(); }
+  // left
+  const l0 = iso(gx, gy + d, gz + h, tw, th);
+  const l1 = iso(gx, gy + d, gz, tw, th);
+  const l2 = iso(gx, gy, gz, tw, th);
+  const l3 = iso(gx, gy, gz + h, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + l3.x, oy + l3.y);
+  ctx.lineTo(ox + l0.x, oy + l0.y);
+  ctx.lineTo(ox + l1.x, oy + l1.y);
+  ctx.lineTo(ox + l2.x, oy + l2.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.left;
+  ctx.fill();
+  if (outline) { ctx.stroke(); }
+  // right
+  const r0 = iso(gx + w, gy, gz + h, tw, th);
+  const r1 = iso(gx + w, gy + d, gz + h, tw, th);
+  const r2 = iso(gx + w, gy + d, gz, tw, th);
+  const r3 = iso(gx + w, gy, gz, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + r0.x, oy + r0.y);
+  ctx.lineTo(ox + r1.x, oy + r1.y);
+  ctx.lineTo(ox + r2.x, oy + r2.y);
+  ctx.lineTo(ox + r3.x, oy + r3.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.right;
+  ctx.fill();
+  if (outline) { ctx.stroke(); }
+}
+
+function drawSprite(ctx, x, y, pixels, scale, outline) {
+  for (let row = 0; row < pixels.length; row++) {
+    for (let col = 0; col < pixels[row].length; col++) {
+      const c = pixels[row][col];
+      if (!c) continue;
+      ctx.fillStyle = c;
+      ctx.fillRect(x + col * scale, y + row * scale, scale, scale);
+      if (outline) {
+        ctx.strokeStyle = outline;
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(x + col * scale, y + row * scale, scale, scale);
+      }
+    }
+  }
+}
+
+const waiter = [
+  [null,null,'#2b2118','#2b2118',null,null],
+  [null,'#f0d7b0','#f0d7b0','#f0d7b0','#f0d7b0',null],
+  [null,'#f0d7b0','#3a2a20','#f0d7b0','#3a2a20',null],
+  [null,null,'#f5f0e6','#f5f0e6',null,null],
+  [null,'#c45c3e','#c45c3e','#c45c3e','#c45c3e',null],
+  [null,'#c45c3e','#8b3a28','#8b3a28','#c45c3e',null],
+  [null,null,'#2b2118','#2b2118',null,null],
+  [null,null,'#2b2118',null,'#2b2118',null],
+];
+
+const guest = [
+  [null,null,'#4a3728','#4a3728',null,null],
+  [null,'#e8c4a0','#e8c4a0','#e8c4a0','#e8c4a0',null],
+  [null,'#e8c4a0','#2b2118','#e8c4a0','#2b2118',null],
+  [null,null,'#5b7c99','#5b7c99',null,null],
+  [null,'#5b7c99','#5b7c99','#5b7c99','#5b7c99',null],
+  [null,'#5b7c99','#3d556b','#3d556b','#5b7c99',null],
+  [null,null,'#2b2118','#2b2118',null,null],
+  [null,null,'#2b2118',null,'#2b2118',null],
+];
+
+function floorColors(style, x, y) {
+  if (style === 'a') {
+    const base = (x + y) % 2 === 0 ? '#e8d5b5' : '#dfc7a0';
+    return base;
+  }
+  if (style === 'b') {
+    return (x + y) % 2 === 0 ? '#f3e6d0' : '#e6d2b3';
+  }
+  if (style === 'c') {
+    return (x + y) % 2 === 0 ? '#efe6d6' : '#e7dcc8';
+  }
+  // d hybrid floor - paper tones
+  return (x + y) % 2 === 0 ? '#f0e6d4' : '#e8dcc6';
+}
+
+function scene(canvasId, style) {
+  const canvas = document.getElementById(canvasId);
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.imageSmoothingEnabled = false;
+
+  // backdrop
+  if (style === 'a') {
+    ctx.fillStyle = '#3d2e24';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#5a4334';
+    ctx.fillRect(0, 0, W, 48);
+  } else if (style === 'b') {
+    ctx.fillStyle = '#2a221c';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#6b4a3a';
+    ctx.fillRect(0, 0, W, 44);
+  } else if (style === 'c') {
+    ctx.fillStyle = '#d9cbb6';
+    ctx.fillRect(0, 0, W, H);
+    // paper grain
+    for (let i = 0; i < 400; i++) {
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(90,70,50,0.05)' : 'rgba(255,255,255,0.06)';
+      ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+  } else {
+    ctx.fillStyle = '#cfc0a8';
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 300; i++) {
+      ctx.fillStyle = 'rgba(80,60,40,0.06)';
+      ctx.fillRect(Math.random() * W, Math.random() * H, 3, 1);
+    }
+  }
+
+  const tw = style === 'b' ? 28 : 26;
+  const th = style === 'b' ? 14 : 13;
+  const ox = W / 2;
+  const oy = style === 'c' ? 78 : 72;
+  const outline = style === 'b' ? '#1a120e' : (style === 'a' ? '#4a3428' : (style === 'd' ? '#3a2c22' : '#8a7460'));
+
+  // floor 5x5
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const p = iso(x, y, 0, tw, th);
+      drawDiamond(ctx, ox + p.x, oy + p.y, tw, th, floorColors(style, x, y), outline);
+    }
+  }
+
+  const table = style === 'b'
+    ? { top: '#c47a4a', left: '#8a4e32', right: '#a35c3a' }
+    : style === 'a'
+    ? { top: '#c9895a', left: '#8f5a3a', right: '#a86b45' }
+    : style === 'c'
+    ? { top: '#d4a574', left: '#b07d55', right: '#c49166' }
+    : { top: '#c98458', left: '#8d5536', right: '#a56742' };
+
+  const stove = style === 'b'
+    ? { top: '#6e737a', left: '#4a4e54', right: '#5a5f66' }
+    : style === 'a'
+    ? { top: '#7a8088', left: '#555a62', right: '#666c74' }
+    : { top: '#8a9098', left: '#60666e', right: '#707880' };
+
+  const counter = style === 'b'
+    ? { top: '#e8dcc8', left: '#b8a890', right: '#cfc0a8' }
+    : { top: '#efe4d2', left: '#c4b49a', right: '#d8cbb4' };
+
+  // furniture blocks
+  drawBlock(ctx, 3.1, 0.2, 0, 1.4, 1.2, 1.1, stove, tw, th, ox, oy, outline);
+  // burner dots
+  {
+    const p = iso(3.5, 0.6, 1.15, tw, th);
+    ctx.fillStyle = style === 'b' ? '#e85d3a' : '#d96a45';
+    ctx.fillRect(ox + p.x - 3, oy + p.y - 2, 3, 3);
+    ctx.fillRect(ox + p.x + 2, oy + p.y - 2, 3, 3);
+  }
+  drawBlock(ctx, 0.4, 3.2, 0, 1.6, 1.0, 0.9, counter, tw, th, ox, oy, outline);
+  drawBlock(ctx, 1.3, 1.5, 0, 1.6, 1.6, 0.7, table, tw, th, ox, oy, outline);
+
+  // chairs as small blocks
+  const chair = style === 'b'
+    ? { top: '#a85c3c', left: '#6e3a28', right: '#864832' }
+    : { top: '#b8734a', left: '#7a4a32', right: '#91583c' };
+  drawBlock(ctx, 1.6, 3.2, 0, 0.7, 0.5, 0.55, chair, tw, th, ox, oy, outline);
+  drawBlock(ctx, 0.2, 1.8, 0, 0.5, 0.7, 0.55, chair, tw, th, ox, oy, outline);
+
+  // characters
+  const scale = style === 'b' ? 3 : (style === 'c' ? 2.5 : 3);
+  const wp = iso(2.6, 2.8, 0, tw, th);
+  const gp = iso(1.7, 2.0, 0, tw, th);
+
+  if (style === 'c') {
+    // soft paper blobs instead of pixel sprites
+    function paperPerson(x, y, body, head) {
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 7, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#8a7460';
+      ctx.stroke();
+      ctx.fillStyle = head;
+      ctx.beginPath();
+      ctx.ellipse(x, y - 12, 6, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    paperPerson(ox + wp.x, oy + wp.y - 8, '#c45c3e', '#f0d7b0');
+    paperPerson(ox + gp.x, oy + gp.y - 8, '#5b7c99', '#e8c4a0');
+  } else {
+    drawSprite(ctx, ox + wp.x - 9, oy + wp.y - 28, waiter, scale, style === 'b' ? '#1a120e' : null);
+    drawSprite(ctx, ox + gp.x - 9, oy + gp.y - 28, guest, scale, style === 'b' ? '#1a120e' : null);
+  }
+
+  // patience bar
+  const barX = ox + gp.x - 12;
+  const barY = oy + gp.y - 36;
+  ctx.fillStyle = '#1a120e';
+  ctx.fillRect(barX, barY, 24, 4);
+  ctx.fillStyle = style === 'b' ? '#3ecf7a' : '#5dba6e';
+  ctx.fillRect(barX + 1, barY + 1, 16, 2);
+
+  // title strip
+  ctx.fillStyle = style === 'c' || style === 'd' ? 'rgba(60,45,30,0.55)' : 'rgba(0,0,0,0.35)';
+  ctx.fillRect(8, H - 22, W - 16, 14);
+  ctx.fillStyle = '#f5efe4';
+  ctx.font = '10px monospace';
+  ctx.fillText('table · stove · pass · staff', 14, H - 12);
+}
+
+scene('a', 'a');
+scene('b', 'b');
+scene('c', 'c');
+scene('d', 'd');
+</script>
+</body>
+</html>

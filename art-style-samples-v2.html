@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Restaurant art style samples v2</title>
+<style>
+  body { margin: 0; font-family: var(--font-sans); color: var(--foreground); }
+  .wrap { display: flex; flex-direction: column; gap: 16px; }
+  .intro { font-size: 14px; color: var(--muted); line-height: 1.45; margin: 0; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 640px) { .grid { grid-template-columns: 1fr 1fr; } }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .label strong { font-size: 15px; }
+  .tag {
+    font-size: 11px;
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .tag.soft {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .desc { font-size: 13px; color: var(--muted); line-height: 1.4; margin: 0; }
+  canvas {
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border-radius: calc(var(--radius) - 4px);
+    border: 1px solid var(--border);
+  }
+  .pick { font-size: 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <p class="intro">New round — <strong>B</strong> (crisp 16-bit) and <strong>C</strong> (paper cutout) are out. Same scene; pick a letter.</p>
+    <div class="grid">
+      <div class="card">
+        <div class="label"><strong>E · Warm cozy pixel</strong><span class="tag">Pixel</span></div>
+        <canvas id="e" width="320" height="200"></canvas>
+        <p class="desc">Previous A refined: chunky tiles, soft browns, dark wood room. Stardew-cozy default.</p>
+        <div class="pick">Choose E</div>
+      </div>
+      <div class="card">
+        <div class="label"><strong>F · Pixel on parchment</strong><span class="tag soft">Hybrid</span></div>
+        <canvas id="f" width="320" height="200"></canvas>
+        <p class="desc">Previous D refined: pixel props/people on light paper floor, no cutout silhouettes.</p>
+        <div class="pick">Choose F</div>
+      </div>
+      <div class="card">
+        <div class="label"><strong>G · Pastel kitchen pixel</strong><span class="tag">Pixel</span></div>
+        <canvas id="g" width="320" height="200"></canvas>
+        <p class="desc">Lighter mint/cream kitchen, soft pastels, still chunky pixels — airier busy-floor feel.</p>
+        <div class="pick">Choose G</div>
+      </div>
+      <div class="card">
+        <div class="label"><strong>H · Night neon pixel</strong><span class="tag">Pixel</span></div>
+        <canvas id="h" width="320" height="200"></canvas>
+        <p class="desc">Darker evening shift look, warm lamp pools + muted neon — still readable status bars.</p>
+        <div class="pick">Choose H</div>
+      </div>
+    </div>
+  </div>
+<script>
+function iso(x, y, z, tw, th) {
+  return { x: (x - y) * (tw / 2), y: (x + y) * (th / 2) - z * th };
+}
+
+function drawDiamond(ctx, x, y, tw, th, fill, stroke) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - th / 2);
+  ctx.lineTo(x + tw / 2, y);
+  ctx.lineTo(x, y + th / 2);
+  ctx.lineTo(x - tw / 2, y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function drawBlock(ctx, gx, gy, gz, w, d, h, colors, tw, th, ox, oy, outline) {
+  const t0 = iso(gx, gy, gz + h, tw, th);
+  const t1 = iso(gx + w, gy, gz + h, tw, th);
+  const t2 = iso(gx + w, gy + d, gz + h, tw, th);
+  const t3 = iso(gx, gy + d, gz + h, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + t0.x, oy + t0.y);
+  ctx.lineTo(ox + t1.x, oy + t1.y);
+  ctx.lineTo(ox + t2.x, oy + t2.y);
+  ctx.lineTo(ox + t3.x, oy + t3.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.top;
+  ctx.fill();
+  if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = 1; ctx.stroke(); }
+
+  const l3 = iso(gx, gy, gz + h, tw, th);
+  const l0 = iso(gx, gy + d, gz + h, tw, th);
+  const l1 = iso(gx, gy + d, gz, tw, th);
+  const l2 = iso(gx, gy, gz, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + l3.x, oy + l3.y);
+  ctx.lineTo(ox + l0.x, oy + l0.y);
+  ctx.lineTo(ox + l1.x, oy + l1.y);
+  ctx.lineTo(ox + l2.x, oy + l2.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.left;
+  ctx.fill();
+  if (outline) ctx.stroke();
+
+  const r0 = iso(gx + w, gy, gz + h, tw, th);
+  const r1 = iso(gx + w, gy + d, gz + h, tw, th);
+  const r2 = iso(gx + w, gy + d, gz, tw, th);
+  const r3 = iso(gx + w, gy, gz, tw, th);
+  ctx.beginPath();
+  ctx.moveTo(ox + r0.x, oy + r0.y);
+  ctx.lineTo(ox + r1.x, oy + r1.y);
+  ctx.lineTo(ox + r2.x, oy + r2.y);
+  ctx.lineTo(ox + r3.x, oy + r3.y);
+  ctx.closePath();
+  ctx.fillStyle = colors.right;
+  ctx.fill();
+  if (outline) ctx.stroke();
+}
+
+function drawSprite(ctx, x, y, pixels, scale) {
+  for (let row = 0; row < pixels.length; row++) {
+    for (let col = 0; col < pixels[row].length; col++) {
+      const c = pixels[row][col];
+      if (!c) continue;
+      ctx.fillStyle = c;
+      ctx.fillRect(x + col * scale, y + row * scale, scale, scale);
+    }
+  }
+}
+
+function makeChars(skin, hair, body, bodyDark, shoe) {
+  const waiter = [
+    [null,null,hair,hair,null,null],
+    [null,skin,skin,skin,skin,null],
+    [null,skin,'#2b2118',skin,'#2b2118',null],
+    [null,null,'#f5f0e6','#f5f0e6',null,null],
+    [null,body,body,body,body,null],
+    [null,body,bodyDark,bodyDark,body,null],
+    [null,null,shoe,shoe,null,null],
+    [null,null,shoe,null,shoe,null],
+  ];
+  const guest = [
+    [null,null,'#4a3728','#4a3728',null,null],
+    [null,skin,skin,skin,skin,null],
+    [null,skin,'#2b2118',skin,'#2b2118',null],
+    [null,null,'#5b7c99','#5b7c99',null,null],
+    [null,'#5b7c99','#5b7c99','#5b7c99','#5b7c99',null],
+    [null,'#5b7c99','#3d556b','#3d556b','#5b7c99',null],
+    [null,null,shoe,shoe,null,null],
+    [null,null,shoe,null,shoe,null],
+  ];
+  return { waiter, guest };
+}
+
+const palettes = {
+  e: {
+    bg: '#3d2e24', wall: '#5a4334',
+    floorA: '#e8d5b5', floorB: '#dfc7a0', outline: '#4a3428',
+    table: { top: '#c9895a', left: '#8f5a3a', right: '#a86b45' },
+    stove: { top: '#7a8088', left: '#555a62', right: '#666c74' },
+    counter: { top: '#efe4d2', left: '#c4b49a', right: '#d8cbb4' },
+    chair: { top: '#b8734a', left: '#7a4a32', right: '#91583c' },
+    burner: '#d96a45', bar: '#5dba6e', strip: 'rgba(0,0,0,0.35)',
+    chars: makeChars('#f0d7b0', '#2b2118', '#c45c3e', '#8b3a28', '#2b2118'),
+    parchment: false, lamp: false,
+  },
+  f: {
+    bg: '#cfc0a8', wall: '#b9a88e',
+    floorA: '#f0e6d4', floorB: '#e8dcc6', outline: '#3a2c22',
+    table: { top: '#c98458', left: '#8d5536', right: '#a56742' },
+    stove: { top: '#8a9098', left: '#60666e', right: '#707880' },
+    counter: { top: '#efe4d2', left: '#c4b49a', right: '#d8cbb4' },
+    chair: { top: '#b8734a', left: '#7a4a32', right: '#91583c' },
+    burner: '#d96a45', bar: '#5dba6e', strip: 'rgba(60,45,30,0.55)',
+    chars: makeChars('#f0d7b0', '#2b2118', '#c45c3e', '#8b3a28', '#2b2118'),
+    parchment: true, lamp: false,
+  },
+  g: {
+    bg: '#d8ebe3', wall: '#a8cfc0',
+    floorA: '#f7f1e6', floorB: '#ebe3d4', outline: '#5a6e66',
+    table: { top: '#e0a882', left: '#b07858', right: '#c89068' },
+    stove: { top: '#9aa8b0', left: '#6e7a82', right: '#849098' },
+    counter: { top: '#fff8ee', left: '#d4c8b4', right: '#e8dcc8' },
+    chair: { top: '#88b8a8', left: '#5e8a7c', right: '#74a094' },
+    burner: '#ef7a5a', bar: '#6bcf9a', strip: 'rgba(40,60,50,0.35)',
+    chars: makeChars('#f3dcc0', '#5a4030', '#e87890', '#c45a72', '#4a3828'),
+    parchment: false, lamp: false,
+  },
+  h: {
+    bg: '#1a1520', wall: '#2a2035',
+    floorA: '#3a322c', floorB: '#322b26', outline: '#0e0a12',
+    table: { top: '#a86a42', left: '#6e4028', right: '#8a5434' },
+    stove: { top: '#5a6068', left: '#3a4048', right: '#4a5058' },
+    counter: { top: '#d4c4a8', left: '#8a7a62', right: '#a89878' },
+    chair: { top: '#8a4a38', left: '#5a2e24', right: '#703a2e' },
+    burner: '#ff6a3a', bar: '#5dff9a', strip: 'rgba(0,0,0,0.5)',
+    chars: makeChars('#e8c4a0', '#1a1018', '#ff6b4a', '#c44830', '#100810'),
+    parchment: false, lamp: true,
+  },
+};
+
+function scene(id, key) {
+  const p = palettes[key];
+  const canvas = document.getElementById(id);
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.imageSmoothingEnabled = false;
+
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = p.wall;
+  ctx.fillRect(0, 0, W, key === 'h' ? 40 : 48);
+
+  if (p.parchment) {
+    for (let i = 0; i < 320; i++) {
+      ctx.fillStyle = 'rgba(80,60,40,0.06)';
+      ctx.fillRect(Math.random() * W, Math.random() * H, 3, 1);
+    }
+  }
+
+  if (p.lamp) {
+    const g = ctx.createRadialGradient(W * 0.55, H * 0.45, 10, W * 0.55, H * 0.45, 110);
+    g.addColorStop(0, 'rgba(255,180,90,0.28)');
+    g.addColorStop(1, 'rgba(255,180,90,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // neon strip
+    ctx.fillStyle = '#6a5cff';
+    ctx.fillRect(0, 42, W, 2);
+    ctx.fillStyle = '#ff6b9a';
+    ctx.fillRect(W - 40, 0, 3, 42);
+  }
+
+  const tw = 26, th = 13;
+  const ox = W / 2, oy = 72;
+
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const pt = iso(x, y, 0, tw, th);
+      const fill = (x + y) % 2 === 0 ? p.floorA : p.floorB;
+      drawDiamond(ctx, ox + pt.x, oy + pt.y, tw, th, fill, p.outline);
+    }
+  }
+
+  drawBlock(ctx, 3.1, 0.2, 0, 1.4, 1.2, 1.1, p.stove, tw, th, ox, oy, p.outline);
+  {
+    const pt = iso(3.5, 0.6, 1.15, tw, th);
+    ctx.fillStyle = p.burner;
+    ctx.fillRect(ox + pt.x - 3, oy + pt.y - 2, 3, 3);
+    ctx.fillRect(ox + pt.x + 2, oy + pt.y - 2, 3, 3);
+  }
+  drawBlock(ctx, 0.4, 3.2, 0, 1.6, 1.0, 0.9, p.counter, tw, th, ox, oy, p.outline);
+  drawBlock(ctx, 1.3, 1.5, 0, 1.6, 1.6, 0.7, p.table, tw, th, ox, oy, p.outline);
+  drawBlock(ctx, 1.6, 3.2, 0, 0.7, 0.5, 0.55, p.chair, tw, th, ox, oy, p.outline);
+  drawBlock(ctx, 0.2, 1.8, 0, 0.5, 0.7, 0.55, p.chair, tw, th, ox, oy, p.outline);
+
+  const scale = 3;
+  const wp = iso(2.6, 2.8, 0, tw, th);
+  const gp = iso(1.7, 2.0, 0, tw, th);
+  drawSprite(ctx, ox + wp.x - 9, oy + wp.y - 28, p.chars.waiter, scale);
+  drawSprite(ctx, ox + gp.x - 9, oy + gp.y - 28, p.chars.guest, scale);
+
+  const barX = ox + gp.x - 12;
+  const barY = oy + gp.y - 36;
+  ctx.fillStyle = '#1a120e';
+  ctx.fillRect(barX, barY, 24, 4);
+  ctx.fillStyle = p.bar;
+  ctx.fillRect(barX + 1, barY + 1, 16, 2);
+
+  ctx.fillStyle = p.strip;
+  ctx.fillRect(8, H - 22, W - 16, 14);
+  ctx.fillStyle = '#f5efe4';
+  ctx.font = '10px monospace';
+  ctx.fillText('table · stove · pass · staff', 14, H - 12);
+}
+
+scene('e', 'e');
+scene('f', 'f');
+scene('g', 'g');
+scene('h', 'h');
+</script>
+</body>
+</html>

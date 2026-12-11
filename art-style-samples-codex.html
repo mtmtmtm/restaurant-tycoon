@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restaurant art directions</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--foreground, #242320); font: 16px/1.5 var(--font-sans, system-ui, sans-serif); }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 3px; font-size: clamp(1.3rem, 4vw, 1.75rem); letter-spacing: -.035em; }
+  .intro { margin: 0 0 18px; font-size: .925rem; }
+  fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .sample { min-width: 0; display: block; padding: 10px; border: 1px solid var(--border, #d8d3cc); border-radius: var(--radius, 12px); background: var(--card, #faf8f4); cursor: pointer; }
+  .sample:has(input:checked) { border-color: var(--primary, #674826); box-shadow: inset 0 0 0 1px var(--primary, #674826); }
+  .sample:has(input:focus-visible) { outline: 2px solid var(--ring, #875526); outline-offset: 2px; }
+  canvas { display: block; width: 100%; height: auto; aspect-ratio: 288 / 182; image-rendering: pixelated; border-radius: 5px; }
+  .caption { display: flex; gap: 9px; align-items: center; min-height: 44px; margin: 3px 2px 0; }
+  input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary, #674826); }
+  .letter { margin-right: 5px; font-family: var(--font-mono, monospace); }
+  strong { font-size: 1rem; }
+  .note { display: block; margin: -2px 2px 4px; font-size: .875rem; line-height: 1.4; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 560px) { .gallery { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Restaurant art directions</h1>
+  <p class="intro">One room, four looks. Select the direction you’d take into a full dining room.</p>
+  <fieldset class="gallery">
+    <legend class="sr-only">Preferred art direction</legend>
+    <label class="sample">
+      <canvas id="i" width="288" height="182" role="img" aria-label="A little restaurant with honey-colored boards, olive upholstery and a clay stove. An amber patience meter hangs above the guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="I" aria-labelledby="title-i" aria-describedby="note-i"><strong id="title-i"><span class="letter">I</span> Honeywood Lunch Room</strong></span>
+      <span class="note" id="note-i">Honey-stained boards, olive upholstery and a well-used clay stove.</span>
+    </label>
+    <label class="sample">
+      <canvas id="j" width="288" height="182" role="img" aria-label="A little restaurant with tan paper grain, brown ink edges and plum furniture. An amber patience meter hangs above the guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="J" aria-labelledby="title-j" aria-describedby="note-j"><strong id="title-j"><span class="letter">J</span> The Parchment Bistro</strong></span>
+      <span class="note" id="note-j">Paper grain and sepia ink give aubergine pixel sprites a quiet backdrop.</span>
+    </label>
+    <label class="sample">
+      <canvas id="k" width="288" height="182" role="img" aria-label="A little restaurant with a cream dining floor, a sea-glass tiled kitchen and coral upholstery. An amber patience meter hangs above the guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="K" aria-labelledby="title-k" aria-describedby="note-k"><strong id="title-k"><span class="letter">K</span> Sea Glass Canteen</strong></span>
+      <span class="note" id="note-k">An airy cream dining room with sea-glass kitchen tiles and coral seats.</span>
+    </label>
+    <label class="sample">
+      <canvas id="l" width="288" height="182" role="img" aria-label="A little restaurant with indigo floor tiles, amber window light and pool-blue upholstery. An amber patience meter hangs above the guest."></canvas>
+      <span class="caption"><input type="radio" name="direction" value="L" aria-labelledby="title-l" aria-describedby="note-l"><strong id="title-l"><span class="letter">L</span> Indigo Supper Club</strong></span>
+      <span class="note" id="note-l">Twilight blues frame a pool of amber light around the dinner table.</span>
+    </label>
+  </fieldset>
+</main>
+<script>
+const palettes = {
+  i: {
+    ground: '#f1dfbf', grain: '#e9d3ae', haze: '#e5cba6', line: '#644237',
+    floor: ['#ca9c69', '#cea371', '#d3ab79'], kitchen: ['#9a8972', '#a89479'], seam: '#ad825a', fleck: '#dcb789',
+    wall: ['#e8c99b', '#d4ad7e', '#a57254'], frame: '#8b5740', sky: '#a8b590', view: '#798f63', sun: '#f5da9a',
+    wood: ['#c68c58', '#9f5e3c', '#7f4b39'], metal: ['#bfafa0', '#ac6f53', '#805244'],
+    fabric: ['#aeb57d', '#747a51', '#566144'], leaf: ['#668053', '#9ca665'],
+    cream: '#fff0cb', guest: '#a65046', apron: '#456952', highlight: '#e9b87b'
+  },
+  j: {
+    ground: '#eadac0', grain: '#dfcdb0', haze: '#dec8a7', line: '#664b4c',
+    floor: ['#d5c29d', '#d8c6a4', '#d9c7a6'], kitchen: ['#b3aa91', '#bab099'], seam: '#b6a17d', fleck: '#e8d5b1',
+    wall: ['#e7d5b5', '#d0b997', '#a68a72'], frame: '#88705a', sky: '#bab99c', view: '#979777', sun: '#f1ddaf',
+    wood: ['#b59786', '#866374', '#6a4f62'], metal: ['#b4ac9e', '#959078', '#777568'],
+    fabric: ['#b099ae', '#87667f', '#6e516a'], leaf: ['#748168', '#a5a081'],
+    cream: '#fbedd1', guest: '#944e61', apron: '#535b50', highlight: '#dbc0a3'
+  },
+  k: {
+    ground: '#dfefec', grain: '#d5e8e4', haze: '#cfdfda', line: '#3d5555',
+    floor: ['#e8ddc7', '#eee4d1', '#e8dfcd'], kitchen: ['#9dbfba', '#aecbc3'], seam: '#c5b9a5', fleck: '#f5ecd9',
+    wall: ['#e9e6d1', '#d3dbc7', '#94aea4'], frame: '#658b83', sky: '#b3d7d6', view: '#87adaa', sun: '#faf0c9',
+    wood: ['#deb99a', '#b98571', '#99665f'], metal: ['#cdd8c8', '#6f9e95', '#4f7975'],
+    fabric: ['#ebac9d', '#b77268', '#8c5958'], leaf: ['#5f9174', '#9dba82'],
+    cream: '#fff7de', guest: '#a34753', apron: '#2c6168', highlight: '#f0d6b0'
+  },
+  l: {
+    ground: '#252d42', grain: '#2c354d', haze: '#222638', line: '#2d283b',
+    floor: ['#636377', '#6b6579', '#6a6274'], kitchen: ['#4d6173', '#516878'], seam: '#4e4b62', fleck: '#797285',
+    wall: ['#8b808e', '#65627d', '#4e4b67'], frame: '#524960', sky: '#475f81', view: '#354469', sun: '#edcc9c',
+    wood: ['#c08f73', '#926463', '#685167'], metal: ['#9c9baf', '#677184', '#4f576d'],
+    fabric: ['#86a8b0', '#5a8394', '#46657a'], leaf: ['#4d7775', '#7e9c8a'],
+    cream: '#f6dfb7', guest: '#a95270', apron: '#315c6b', highlight: '#e0ac82'
+  }
+};
+
+function drawRoom(canvas, p, style) {
+  const ctx = canvas.getContext('2d');
+  const plot = (x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), w, h);
+  };
+  const iso = (x, y, z = 0) => [144 + (x - y) * 14, 57 + (x + y) * 7 - z];
+
+  // Scan-convert the planes so every edge is a staircase of whole pixels.
+  function polygon(points, color) {
+    const heights = points.map(([, y]) => y);
+    ctx.fillStyle = color;
+    for (let row = Math.floor(Math.min(...heights)); row < Math.max(...heights); row++) {
+      const intersections = [];
+      const mid = row + .5;
+      for (let i = 0; i < points.length; i++) {
+        const [ax, ay] = points[i];
+        const [bx, by] = points[(i + 1) % points.length];
+        if ((ay <= mid && by > mid) || (by <= mid && ay > mid)) {
+          intersections.push(ax + (mid - ay) * (bx - ax) / (by - ay));
+        }
+      }
+      intersections.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < intersections.length; i += 2) {
+        const left = Math.ceil(intersections[i] - .5);
+        const right = Math.ceil(intersections[i + 1] - .5);
+        ctx.fillRect(left, row, right - left, 1);
+      }
+    }
+  }
+
+  const plane = (corners, color) => polygon(corners.map(point => iso(...point)), color);
+  const flat = (x, y, w, d, z, color) => plane([[x,y,z], [x+w,y,z], [x+w,y+d,z], [x,y+d,z]], color);
+  const front = (x, y, w, bottom, top, color) => plane([[x,y,bottom], [x+w,y,bottom], [x+w,y,top], [x,y,top]], color);
+  const side = (x, y, d, bottom, top, color) => plane([[x,y,bottom], [x,y+d,bottom], [x,y+d,top], [x,y,top]], color);
+  function block(x, y, w, d, low, high, [top, face, right]) {
+    front(x, y+d, w, low, high, face);
+    side(x+w, y, d, low, high, right);
+    flat(x, y, w, d, high, top);
+  }
+
+  let seed = 48271;
+  function noise() {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  function flecks(count, x, y, width, height, color) {
+    for (let i = 0; i < count; i++) {
+      plot(x + noise() * width, y + noise() * height, 1 + (i % 5 === 0), 1, color);
+    }
+  }
+
+  plot(0, 0, canvas.width, canvas.height, p.ground);
+  flecks(style === 'j' ? 2350 : 600, 1, 1, 286, 180, p.grain);
+  flat(.15, .15, 8.3, 8.3, -7, p.haze);
+  block(0, 0, 8, 8, -6, 0, [p.seam, p.wall[2], p.line]);
+
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const variant = (x * 7 + y * 5) % 3;
+      const light = style === 'l' && Math.abs(x - 3.4) + Math.abs(y - 4.6) < 3.1;
+      const tint = light ? ['#a18583', '#9b7e84', '#a58783'][variant] : p.floor[variant];
+      const tile = y < 2 ? p.kitchen[(x + y) % 2] : tint;
+      if (style === 'i' && y >= 2) {
+        flat(x, y+.04, 1, .46, 0, p.floor[y % 3]);
+        flat(x, y+.54, 1, .46, 0, p.floor[(y+1) % 3]);
+        if (x % 2 === 0) flat(x+.72, y+.04, .06, .46, 0, p.seam);
+        if (x % 2 === 1) flat(x+.3, y+.54, .06, .46, 0, p.seam);
+        if (variant !== 0) flat(x+.11, y+.17, .28, .075, 0, p.fleck);
+        if (variant !== 1) flat(x+.58, y+.77, .32, .075, 0, p.fleck);
+        continue;
+      }
+      flat(x+.04, y+.04, .94, .94, 0, tile);
+      if (style === 'j') {
+        for (let dot = 0; dot < 12; dot++) {
+          const [px, py] = iso(x + .15 + noise() * .7, y + .15 + noise() * .7);
+          plot(px, py, 1, 1, dot < 8 ? p.fleck : p.seam);
+        }
+      } else {
+        flat(x+.12, y+.11, .54, .09, 0, y < 2 ? p.kitchen[x % 2] : p.fleck);
+      }
+    }
+  }
+
+  // The back and left cutaway walls. Their fittings sit in the same planes.
+  front(0, 0, 8, 0, 38, p.wall[0]);
+  side(0, 0, 8, 0, 38, p.wall[1]);
+  flat(0, 0, 8.15, .17, 38, p.wall[2]);
+  flat(0, .17, .17, 7.98, 38, p.wall[2]);
+  front(0, .04, 8, 0, 8, p.wall[2]);
+  side(.04, 0, 8, 0, 8, p.wall[2]);
+  front(0, .05, 8, 8, 10, p.wall[1]);
+  side(.05, 0, 8, 8, 10, p.wall[0]);
+  for (let x = .25; x < 7.8; x += .55) front(x, .06, .035, 0, 8, p.wall[1]);
+  for (let y = .3; y < 7.8; y += .55) side(.06, y, .035, 0, 8, p.wall[1]);
+
+  // Recessed window, glazing, and sill.
+  side(.08, 1.55, 3.23, 13, 34, p.frame);
+  side(.09, 1.7, 2.93, 15, 32, p.sky);
+  side(.10, 1.72, 2.9, 15, 19, p.view);
+  side(.10, 2.02, .53, 17, 21, p.view);
+  side(.10, 3.52, .83, 17, 22, p.view);
+  side(.11, 2.28, .31, 24, 28, p.sun);
+  side(.12, 3.07, .10, 15, 32, p.frame);
+  side(.12, 1.7, 2.93, 21, 22, p.frame);
+  block(.04, 1.49, .28, 3.32, 12, 14, [p.highlight,p.frame,p.wall[2]]);
+
+  const [lampX, lampY] = iso(.24, 5.67, 26);
+  if (style === 'l') {
+    ctx.globalAlpha = .45;
+    plane([[.08,5.47,25],[.08,5.88,25],[.08,6.58,10],[.08,4.78,10]], '#a4878c');
+    plane([[.09,5.55,24],[.09,5.80,24],[.09,6.06,13],[.09,5.26,13]], '#c39589');
+    ctx.globalAlpha = 1;
+  }
+  plot(lampX, lampY-5, 2, 5, p.frame);
+  plot(lampX-2, lampY-1, 6, 2, p.frame);
+  plot(lampX-3, lampY+1, 8, 3, p.highlight);
+  plot(lampX-4, lampY+3, 10, 2, p.cream);
+  plot(lampX-2, lampY+5, 6, 1, p.frame);
+
+  // Prep wall tile, shelf, jars and hood.
+  front(2.15, .04, 4.8, 10, 23, p.wall[1]);
+  for (let x = 2.25; x < 6.9; x += .36) {
+    front(x, .06, .028, 10, 16, p.wall[2]);
+    front(x+.17, .06, .028, 17, 23, p.wall[2]);
+  }
+  front(2.15, .07, 4.8, 16, 17, p.wall[2]);
+  block(.75, .03, 1.08, .38, 23, 25, p.wood);
+  block(.88, .10, .26, .23, 25, 31, [p.cream,p.fabric[0],p.fabric[1]]);
+  block(1.38, .13, .25, .20, 25, 29, [p.cream,p.guest,p.wood[2]]);
+  block(2.45, .04, 1.40, .34, 27, 33, p.metal);
+  block(2.21, .13, 1.88, .67, 23, 27, p.metal);
+  front(2.42, .82, 1.46, 23, 24, p.line);
+  block(5.35, .04, 1.30, .38, 26, 28, p.wood);
+  for (let x of [5.46, 5.73, 6.00]) block(x, .13, .18, .20, 28, 31, [p.cream,p.metal[0],p.metal[2]]);
+
+  // Cast shadows provide grounding without competing with the meter.
+  ctx.globalAlpha = .22;
+  flat(.6, 5.62, .9, .94, 0, p.line);
+  flat(2.25, .56, 2, 1.63, 0, p.line);
+  flat(4.35, .64, 2.6, 1.47, 0, p.line);
+  flat(2.4, 5.85, 1.1, 1.1, 0, p.line);
+  flat(3.00, 3.85, 2.5, 2.1, 0, p.line);
+  flat(5.43, 4.02, 1.05, 1.06, 0, p.line);
+  flat(6.12, 2.76, .81, .65, 0, p.line);
+  ctx.globalAlpha = 1;
+
+  block(2.31, .54, 1.62, 1.20, 0, 15, p.metal);
+  front(2.51, 1.75, 1.23, 2, 10, p.line);
+  front(2.65, 1.76, .96, 3, 8, p.metal[2]);
+  front(2.66, 1.77, .92, 8, 9, p.metal[0]);
+  for (let x of [2.57, 2.88, 3.19, 3.50]) front(x, 1.77, .13, 11, 13, p.line);
+  flat(2.51, .62, 1.27, .95, 15, p.line);
+  flat(2.60, .70, .48, .41, 16, p.metal[2]);
+  flat(3.23, 1.06, .40, .38, 16, p.metal[2]);
+  block(2.63, .73, .40, .37, 16, 21, [p.cream,p.metal[0],p.metal[2]]);
+  flat(2.76, .83, .15, .14, 22, p.line);
+  flat(3.56, 1.16, .26, .10, 16, p.metal[0]);
+
+  block(4.23, .61, 2.30, 1.22, 0, 12, p.wood);
+  front(4.41, 1.84, 1.94, 2, 9, p.wood[2]);
+  front(4.52, 1.86, 1.71, 3, 8, p.wood[1]);
+  front(4.75, 1.87, .27, 6, 7, p.highlight);
+  front(5.85, 1.87, .27, 6, 7, p.highlight);
+  block(4.18, .56, 2.40, 1.33, 12, 15, [p.metal[0],p.wood[1],p.wood[2]]);
+  flat(4.83, .82, 1.04, .69, 16, p.frame);
+  flat(5.56, .92, .17, .39, 17, p.cream);
+  flat(5.55, .94, .16, .15, 18, p.guest);
+  flat(4.96, .92, .44, .46, 17, p.cream);
+  flat(5.04, .99, .27, .30, 18, p.leaf[0]);
+  flat(5.08, 1.04, .16, .20, 19, p.highlight);
+
+  block(.52, 5.79, .72, .66, 0, 5, p.wood);
+  block(.46, 5.74, .83, .76, 5, 8, [p.frame,p.guest,p.wood[2]]);
+  const [plantX, plantY] = iso(.88, 6.06, 8);
+  const plant = [
+    '......l.......', '..l...LL..l...', '..LL..LL.LL...', '...LL.LLLLL...',
+    '....L.LLLL....', 'll...LLL....l.', '.LLLLLLLLLLLL.', '...LLLLLLLL...',
+    '.....LLLL.....', '......LL......', '......L.......'
+  ];
+  sprite(plantX - 7, plantY - 10, plant, {l:p.leaf[1], L:p.leaf[0]});
+
+  function chair(x, y, farSide) {
+    for (let dx of [.05,.67]) for (let dy of [.06,.65]) block(x+dx, y+dy, .13, .14, 0, 7, p.wood);
+    block(x, y, .86, .84, 6, 8, p.wood);
+    block(x+.05, y+.05, .75, .73, 8, 10, p.fabric);
+    const back = x + (farSide ? .69 : .05);
+    block(back, y, .15, .83, 9, 17, p.wood);
+    block(back-.02, y+.04, .18, .74, 13, 19, p.fabric);
+  }
+
+  chair(5.37, 4.02, true);
+  for (let dx of [.13,1.69]) for (let dy of [.11,1.20]) block(3.02+dx,3.84+dy,.17,.17,0,14,p.wood);
+  block(2.96,3.78,2.07,1.63,13,16,p.wood);
+  flat(3.13,3.90,1.66,.13,17,p.highlight);
+  for (let x of [3.26,4.24]) {
+    flat(x,4.18,.53,.57,17,p.fabric[1]);
+    flat(x+.07,4.23,.38,.41,18,p.cream);
+    flat(x+.16,4.31,.22,.24,18,p.metal[0]);
+  }
+  block(3.78,4.04,.18,.19,16,20,[p.cream,p.fabric[0],p.fabric[2]]);
+  flat(3.78,4.06,.19,.17,22,p.leaf[0]);
+  chair(2.39, 5.63, false);
+
+  const waiter = [
+    '.......OOOO.......', '......OCCCCO......', '.....OCCCCCCO.....', '.....OCCCCCCO.....',
+    '......OHHHHO......', '.....OHSSSSO......', '.....OHSeSSO......', '......OSSSSO......',
+    '.......OSsO.......', '.....OOCOCOO......', '....OCCCOCCCO.....', '....OCCTTCCCO.....',
+    '....OCTTTTCCO.....', '....OCTTTTCCOOOO..', '....OSTTTTOSSSCO..', '.....OTTTTOOOO....',
+    '.....OTTTTO.......', '.....OTTTO........', '.....OTTTTO.......', '.....OOOOOO.......',
+    '.....OPPOPO.......', '.....OPPOPO.......', '.....OPPOPO.......', '.....OOO.OPPO.....',
+    '....OOOO.OOOO.....'
+  ];
+  const guest = [
+    '......OOOOO....', '.....OHHHHHO...', '....OHhHHHHHO..', '....OHHHHHhHO..',
+    '....OHSSSHHHO..', '....OSSeSSHO...', '....OSSSSSHO...', '.....OSsSSO....',
+    '......OSSO.....', '....OOTCTOO....', '...OTTCTTTTO...', '...OTTCTTTTO...',
+    '..OOTTTTTTTO...', '.OSSTTTTTTTO...', '.OSOTTTTTTO....', '..OOTTTTTO.....',
+    '...OPPPPOO.....', '..OPPPPOO......', '..OPPPPO.......', '..OPPOO........',
+    '..OPPO.........', '.OOOOO.........'
+  ];
+
+  function sprite(x, y, rows, colors) {
+    rows.forEach((row, dy) => [...row].forEach((symbol, dx) => {
+      if (symbol !== '.') plot(x+dx, y+dy, 1, 1, colors[symbol]);
+    }));
+  }
+
+  const [waiterX, waiterY] = iso(6.46, 2.98);
+  const [guestX, guestY] = iso(5.77, 4.47, 5);
+  const shades = {O:'#352b37', S:'#ca916c', s:'#a86055', e:'#382c37', P:'#494255', C:p.cream};
+  sprite(waiterX-8, waiterY-24, waiter, {...shades,H:'#624632',T:p.apron});
+  sprite(guestX-7, guestY-21, guest, {...shades,H:'#533943',h:'#84564c',S:'#e1ac7d',T:p.guest});
+
+  // Fixed status colors, dark surround, an hourglass and a visible empty track.
+  const meterX = Math.round(guestX) - 19;
+  const meterY = Math.round(guestY) - 36;
+  plot(meterX+1, meterY, 36, 10, '#322b36');
+  plot(meterX, meterY+1, 38, 8, '#322b36');
+  plot(meterX+1, meterY+1, 36, 1, '#fff0d2');
+  plot(meterX+1, meterY+8, 36, 1, '#fff0d2');
+  plot(meterX+1, meterY+2, 1, 6, '#fff0d2');
+  plot(meterX+36, meterY+2, 1, 6, '#fff0d2');
+  sprite(meterX+4, meterY+2, ['HHH','H.H','.H.','H.H','HHH'], {H:'#fff0d2'});
+  plot(meterX+10, meterY+3, 24, 4, '#675865');
+  plot(meterX+10, meterY+3, 13, 4, '#e7a951');
+  plot(meterX+10, meterY+3, 13, 1, '#ffcf77');
+  plot(meterX+18, meterY+10, 3, 1, '#322b36');
+  plot(meterX+19, meterY+11, 1, 1, '#322b36');
+}
+
+for (const [key, palette] of Object.entries(palettes)) {
+  drawRoom(document.getElementById(key), palette, key);
+}
+</script>
+</body>
+</html>
