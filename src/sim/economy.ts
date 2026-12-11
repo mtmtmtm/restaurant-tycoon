@@ -164,21 +164,44 @@ export interface DaySummary {
   belowBailoutFloor: boolean;
 }
 
-/** Fills cost categories added after a save was written (`expansion`) with 0. */
+/** Cost record as earlier saves wrote it: categories added later may be missing. */
+export type LoadableCosts = Omit<Record<CostCategory, number>, 'expansion'> & { expansion?: number };
+
+/** A ledger from an earlier save (see `LoadableCosts`). */
+export type LoadableDayLedger = Omit<DayLedger, 'costs'> & { costs: LoadableCosts };
+
+/** A day summary from an earlier save (see `LoadableCosts`). */
+export type LoadableDaySummary = Omit<DaySummary, 'costs'> & { costs: LoadableCosts };
+
+/**
+ * Fills every `COST_CATEGORIES` key missing from `costs` with 0 (categories
+ * added after a save was written, such as `expansion`). Present values are
+ * left alone for the caller to validate. No-op on a non-object.
+ */
+export function normalizeCosts(costs: unknown): void {
+  if (typeof costs !== 'object' || costs === null) return;
+  const record = costs as Partial<Record<CostCategory, unknown>>;
+  for (const c of COST_CATEGORIES) if (record[c] === undefined) record[c] = 0;
+}
+
+/** `normalizeCosts` on a ledger's (or summary's) `costs`. */
 export function normalizeLedgerCosts(v: unknown): void {
   if (typeof v !== 'object' || v === null) return;
-  const costs = (v as { costs?: unknown }).costs;
-  if (typeof costs !== 'object' || costs === null) return;
-  (costs as Partial<Record<CostCategory, number>>).expansion ??= 0;
+  normalizeCosts((v as { costs?: unknown }).costs);
+}
+
+/** Whether `costs` holds a finite, non-negative amount for every category. */
+export function isValidCosts(costs: unknown): costs is Record<CostCategory, number> {
+  if (typeof costs !== 'object' || costs === null) return false;
+  const record = costs as Partial<Record<CostCategory, unknown>>;
+  return COST_CATEGORIES.every((c) => isAmount(record[c] as number));
 }
 
 export function isValidLedger(v: unknown): v is DayLedger {
   if (typeof v !== 'object' || v === null) return false;
   const l = v as Partial<DayLedger>;
-  if (typeof l.costs !== 'object' || l.costs === null) return false;
-  const costs = l.costs as Partial<Record<CostCategory, unknown>>;
   return (
-    COST_CATEGORIES.every((c) => isAmount(costs[c] as number)) &&
+    isValidCosts(l.costs) &&
     Number.isFinite(l.reputationAtOpen) &&
     Number.isInteger(l.levelAtOpen)
   );

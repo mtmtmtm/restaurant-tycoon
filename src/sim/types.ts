@@ -4,7 +4,7 @@
 
 import type { RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
-import type { DayLedger, DaySummary } from './economy';
+import type { DayLedger, DaySummary, LoadableDayLedger, LoadableDaySummary } from './economy';
 import type { DayClock, DaySchedule } from './schedule';
 import type { IdState } from './ids';
 import type { ServiceState } from './service';
@@ -103,9 +103,10 @@ export type LoadableSimState = Omit<
    * closes). Explicit `null` keeps an unscheduled day.
    */
   dayClock?: DayClock | null;
-  /** Missing → a fresh ledger. */
-  ledger?: DayLedger;
-  lastSummary?: DaySummary | null;
+  /** Missing → a fresh ledger. Cost categories added later (`expansion`) may be missing → 0. */
+  ledger?: LoadableDayLedger;
+  /** Missing → null. Cost categories added later (`expansion`) may be missing → 0. */
+  lastSummary?: LoadableDaySummary | null;
 };
 
 export interface NewGameOptions {

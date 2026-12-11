@@ -21,8 +21,11 @@ export function highestRestaurantLevel(empire: EmpireState): number {
 /** Sets the current level and raises the high-water mark if it was beaten. */
 export function recordRestaurantLevel(empire: EmpireState, level: number): void {
   if (!Number.isInteger(level)) throw new RangeError(`recordRestaurantLevel: bad level ${level}`);
+  // Read the prior peak first: with a missing or lagging high-water field it
+  // falls back to the current level, which is about to be overwritten.
+  const prior = highestRestaurantLevel(empire);
   empire.restaurantLevel = level;
-  empire.highestRestaurantLevel = Math.max(highestRestaurantLevel(empire), level);
+  empire.highestRestaurantLevel = Math.max(prior, level);
 }
 
 /**

@@ -313,3 +313,82 @@ describe('load validation of parked staff', () => {
     expect(() => GameSim.newGame({ seed: 2 }).load(saved)).toThrow(/staff/);
   });
 });
+
+describe('task 10 fix-1 regressions', () => {
+  function qualifiedSave(mutate: (s: LoadableSimState) => void): GameSim {
+    const saved = qualifiedSim().serialize() as LoadableSimState;
+    mutate(saved);
+    const target = GameSim.newGame({ seed: 2 });
+    target.load(saved);
+    return target;
+  }
+
+  for (const [label, mutate] of [
+    ['missing', (s: LoadableSimState) => { delete s.ids.counters.restaurant; }],
+    ['stale', (s: LoadableSimState) => { s.ids.counters.restaurant = 0; }],
+    ['missing restaurant and staff', (s: LoadableSimState) => { delete s.ids.counters.restaurant; delete s.ids.counters.staff; }],
+  ] as const) {
+    it(`unlock with a ${label} id counter appends a new site and keeps the original`, () => {
+      const sim = qualifiedSave(mutate);
+      const firstId = sim.empire.activeRestaurantId;
+      const first = structuredClone(sim.empire.restaurants[firstId]);
+      const onDuty = Object.keys(sim.staff);
+      const cash = sim.empire.cash;
+      const res = sim.dispatch({ type: 'unlock_restaurant' });
+      expect(res.ok).toBe(true);
+      if (!res.ok || !res.restaurantId) throw new Error('unlock failed');
+      expect(res.restaurantId).not.toBe(firstId);
+      expect(Object.keys(sim.empire.restaurants)).toHaveLength(2);
+      expect(sim.empire.restaurants[firstId]).toEqual(first);
+      expect(sim.empire.cash).toBe(cash - GATE.cost);
+      const parked = Object.keys(sim.empire.restaurants[res.restaurantId]!.parkedStaff ?? {});
+      expect(parked.some((id) => onDuty.includes(id))).toBe(false);
+      // The result reloads cleanly.
+      expect(() => GameSim.newGame({ seed: 3 }).load(sim.serialize())).not.toThrow();
+    });
+  }
+
+  it('load repairs a restaurant counter that lags behind existing ids', () => {
+    const sim = qualifiedSave((s) => { delete s.ids.counters.restaurant; });
+    const existing = Object.keys(sim.empire.restaurants).map((id) => Number(id.split('_')[1]));
+    expect(sim.ids.counters.restaurant).toBeGreaterThanOrEqual(Math.max(...existing));
+  });
+
+  it('normalizes a legacy summary and ledger without expansion costs to zero', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    expect(sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(10) }).ok).toBe(true);
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    stepUntil(sim, () => sim.phase === 'summary', 40_000);
+    const saved = sim.serialize();
+    expect(saved.lastSummary).not.toBeNull();
+    delete (saved.lastSummary!.costs as { expansion?: number }).expansion;
+    delete (saved.ledger.costs as { expansion?: number }).expansion;
+    const target = GameSim.newGame({ seed: 2 });
+    target.load(saved);
+    expect(target.ledger.costs.expansion).toBe(0);
+    expect(target.serialize().lastSummary!.costs.expansion).toBe(0);
+  });
+
+  it('rejects a summary whose costs are not a record of finite amounts', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    expect(sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(10) }).ok).toBe(true);
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    stepUntil(sim, () => sim.phase === 'summary', 40_000);
+    const saved = sim.serialize();
+    (saved.lastSummary!.costs as { wages: unknown }).wages = 'x';
+    expect(() => GameSim.newGame({ seed: 2 }).load(saved)).toThrow(/lastSummary/);
+  });
+
+  it('recordRestaurantLevel keeps the prior peak when the high-water field is missing', () => {
+    const e = empire({ restaurantLevel: 3, highestRestaurantLevel: undefined });
+    recordRestaurantLevel(e, 2);
+    expect(e.restaurantLevel).toBe(2);
+    expect(e.highestRestaurantLevel).toBeGreaterThanOrEqual(3);
+  });
+
+  it('recordRestaurantLevel keeps the prior peak when the high-water field lags', () => {
+    const e = empire({ restaurantLevel: 3, highestRestaurantLevel: 1 });
+    recordRestaurantLevel(e, 2);
+    expect(e.highestRestaurantLevel).toBe(3);
+  });
+});

@@ -21,3 +21,22 @@ export function nextId(ids: IdState, prefix: string): string {
   ids.counters[prefix] = n;
   return `${prefix}_${n}`;
 }
+
+/**
+ * Raises `ids.counters[prefix]` so the next `nextId(ids, prefix)` cannot
+ * return any id in `existing` (`${prefix}_${n}` form; others are ignored).
+ * A missing, non-integer or negative counter counts as 0. Mutates `ids`.
+ */
+export function advanceCounterPast(ids: IdState, prefix: string, existing: Iterable<string>): void {
+  if (!PREFIX_RE.test(prefix)) throw new Error(`advanceCounterPast: invalid prefix "${prefix}"`);
+  const raw = ids.counters[prefix];
+  let n = typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+  const re = new RegExp(`^${prefix}_([0-9]+)$`);
+  for (const id of existing) {
+    const m = re.exec(id);
+    if (m) n = Math.max(n, Number(m[1]));
+  }
+  // Leave a valid counter, or an absent one with nothing to skip, untouched:
+  // a clean save must round-trip unchanged.
+  if (n !== raw && !(raw === undefined && n === 0)) ids.counters[prefix] = n;
+}

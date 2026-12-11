@@ -12,10 +12,10 @@ import { validateLayout } from '../editor/validation';
 import { assertValidStaff, reassignStaff, setTaskPriority } from './agents';
 import type { CommandResult, SimCommand } from './commands';
 import { advanceDayCycle, beginClosing, beginService, startNextDay } from './dayLoop';
-import { canSpend, createLedger, forecastGuests, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
+import { canSpend, createLedger, forecastGuests, isValidCosts, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
 import { dayClockProblem, defaultSchedule, scheduleProblem, type DaySchedule } from './schedule';
 import { repairStation } from './wear';
-import { createIdState, nextId, type IdState } from './ids';
+import { advanceCounterPast, createIdState, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
 import { activeRestaurant, assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
@@ -247,7 +247,11 @@ export class GameSim {
     const check = canUnlockSecondLocation(this.empire);
     if (!check.ok) return { ok: false, reason: check.reasons.join('; '), reasons: check.reasons };
     const ids = this.state.ids;
-    const id = nextId(ids, 'restaurant');
+    // A stale counter (an older or hand-edited save) must never hand out an id
+    // already in use: that would overwrite a site, or clash with its crew.
+    advanceEmpireCounters(this.state);
+    let id = nextId(ids, 'restaurant');
+    while (hasOwn(this.empire.restaurants, id)) id = nextId(ids, 'restaurant');
     const n = Object.keys(this.empire.restaurants).length + 1;
     const taken = new Set(Object.values(this.empire.restaurants).map((r) => r.name));
     let name = `Restaurant ${n}`;
@@ -359,17 +363,39 @@ export class GameSim {
       if (!isValidLedger(next.ledger)) throw new Error('GameSim.load: ledger is invalid');
     }
     next.lastSummary ??= null;
+    if (next.lastSummary !== null) {
+      if (typeof next.lastSummary !== 'object') throw new Error('GameSim.load: lastSummary is invalid');
+      normalizeLedgerCosts(next.lastSummary);
+      if (!isValidCosts(next.lastSummary.costs)) throw new Error('GameSim.load: lastSummary.costs is invalid');
+    }
     if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
       throw new Error('GameSim.load: empire.restaurants is invalid');
     }
     for (const [id, r] of Object.entries(next.empire.restaurants)) normalizeRestaurant(id, r);
     const candidate = next as SimStateJSON;
+    if (typeof candidate.ids !== 'object' || candidate.ids === null
+      || typeof candidate.ids.counters !== 'object' || candidate.ids.counters === null) {
+      throw new Error('GameSim.load: ids is invalid');
+    }
     assertLoadableService(candidate);
     assertValidStaff(candidate.staff, activeRestaurant(candidate).grid);
     assertValidParkedStaff(candidate);
+    advanceEmpireCounters(candidate);
     this.state = candidate;
     this.stream.setState(this.state.rngState);
   }
+}
+
+/**
+ * Moves the restaurant and staff id counters past every restaurant and staff
+ * id in the empire (on duty or parked), so minting a new site cannot reuse one.
+ */
+function advanceEmpireCounters(state: SimStateJSON): void {
+  const { restaurants } = state.empire;
+  advanceCounterPast(state.ids, 'restaurant', Object.keys(restaurants));
+  const staffIds = [...Object.keys(state.staff)];
+  for (const r of Object.values(restaurants)) staffIds.push(...Object.keys(r.parkedStaff ?? {}));
+  advanceCounterPast(state.ids, 'staff', staffIds);
 }
 
 /**
