@@ -119,7 +119,7 @@ describe('task 11 fix-3: a corrupt newer IndexedDB copy does not cost the valid 
     expect(await indexedDbBackend(real).read(SAVE_KEY)).toBe(idbText);
   });
 
-  it('a valid newer IndexedDB copy still wins and the older fallback is cleaned up after validation', async () => {
+  it('a valid newer IndexedDB copy still wins and Continue keeps the older fallback (fix-4)', async () => {
     const real = new IDBFactory();
     const storage = new MemoryStorage();
     const newer = GameSim.newGame({ seed: 6 });
@@ -129,7 +129,8 @@ describe('task 11 fix-3: a corrupt newer IndexedDB copy does not cost the valid 
     expect(await store.hasSave()).toBe(true);
     expect(storage.getItem(SAVE_KEY)).not.toBeNull(); // presence check is non-destructive
     expect((await store.loadGame())!.serialize()).toEqual(newer.serialize());
-    expect(storage.getItem(SAVE_KEY)).toBeNull();
+    // Continue never deletes; the next successful IndexedDB save clears it.
+    expect(storage.getItem(SAVE_KEY)).not.toBeNull();
   });
 });
 

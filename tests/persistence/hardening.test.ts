@@ -370,17 +370,22 @@ describe('task 11 fix-2: newer IndexedDB save wins over a stale fallback copy', 
     expect((await reopened.loadGame())!.serialize()).toEqual(newer.serialize());
   });
 
-  it('a stale fallback copy is cleaned up on read once removal works again', async () => {
+  it('a stale fallback copy is kept on read and cleaned up by the next successful primary save (fix-4)', async () => {
     const real = new IDBFactory();
     const storage = new FlakyRemoveStorage();
     await createLocalStore(localStorageBackend(storage), { now: () => 100 }).saveGame(GameSim.newGame({ seed: 1 }));
-    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }), { now: () => 200 });
+    let clock = 200;
+    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }), { now: () => clock });
     storage.failRemove = true;
     await store.saveGame(GameSim.newGame({ seed: 5 }));
     storage.failRemove = false;
     expect(storage.getItem(SAVE_KEY)).not.toBeNull();
     expect((await store.readSave())!.savedAt).toBe(200);
+    expect(storage.getItem(SAVE_KEY)).not.toBeNull(); // reads never delete
+    clock = 300;
+    await store.saveGame(GameSim.newGame({ seed: 5 }));
     expect(storage.getItem(SAVE_KEY)).toBeNull();
+    expect((await store.readSave())!.savedAt).toBe(300);
   });
 
   it('a strictly newer fallback copy still wins over an older IndexedDB save', async () => {

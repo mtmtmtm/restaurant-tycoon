@@ -29,21 +29,11 @@ export interface SaveBackend {
   write(key: string, value: string): Promise<void>;
   remove(key: string): Promise<void>;
   /**
-   * Removes `key` only if it still holds exactly `expected`; true if removed.
-   * Optional: without it callers fall back to read-compare-remove.
-   */
-  removeIf?(key: string, expected: string): Promise<boolean>;
-  /**
    * Every stored copy, preferred first (fallback-aware backends). Never
-   * deletes anything; the caller validates before discarding (see
-   * `discardStale`).
+   * deletes anything: the caller validates them in order and uses the first
+   * valid one.
    */
   readCopies?(key: string): Promise<SaveCopy[]>;
-  /**
-   * Called once `winner` has been validated: removes `stale` (an older copy
-   * from `readCopies`) if it is still exactly that snapshot.
-   */
-  discardStale?(key: string, winner: SaveCopy, stale: SaveCopy): Promise<void>;
 }
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -180,12 +170,6 @@ export function localStorageBackend(storage: StorageLike): SaveBackend {
     async remove(key) {
       storage.removeItem(key);
     },
-    async removeIf(key, expected) {
-      // Synchronous compare-and-remove: no other script runs in between.
-      if (storage.getItem(key) !== expected) return false;
-      storage.removeItem(key);
-      return true;
-    },
   };
 }
 
@@ -202,11 +186,6 @@ export function memoryBackend(): SaveBackend {
     },
     async remove(key) {
       map.delete(key);
-    },
-    async removeIf(key, expected) {
-      if (map.get(key) !== expected) return false;
-      map.delete(key);
-      return true;
     },
   };
 }
@@ -246,15 +225,6 @@ export function storedSaveTime(text: string): number {
   return typeof savedAt === 'number' && Number.isFinite(savedAt) ? savedAt : 0;
 }
 
-/** Removes `key` from `backend` only if it still holds `expected`. */
-async function removeIfUnchanged(backend: SaveBackend, key: string, expected: string): Promise<void> {
-  if (backend.removeIf) {
-    await backend.removeIf(key, expected);
-    return;
-  }
-  if ((await backend.read(key)) === expected) await backend.remove(key);
-}
-
 /**
  * `primary` with a same-session fallback. Once a primary operation fails
  * (after the primary's own retry) every later operation uses `secondary`, and
@@ -265,11 +235,12 @@ async function removeIfUnchanged(backend: SaveBackend, key: string, expected: st
  * write deletes it, but that delete is best-effort, so a stale copy can
  * survive. Reads therefore look at both copies, ordered by `storedSaveTime`
  * (the secondary first on a tie, since it is only ever written after a
- * primary failure). Reads never delete: `read` returns the preferred copy,
- * `readCopies` returns both so the caller can validate them, and only
- * `discardStale`, called after the winner validated, removes an older
- * secondary copy, and only if it is still the exact snapshot compared.
- * `remove` clears both.
+ * primary failure). Reads never delete: `read` returns the preferred copy
+ * and `readCopies` returns both so the caller can validate them. A stale
+ * secondary copy is left in place until the next successful primary write
+ * removes it. Load-time cleanup would need an atomic compare-and-remove
+ * across tabs, which Web Storage does not provide: another tab could write
+ * a newer fallback between the check and the remove. `remove` clears both.
  */
 export function withFallback(primary: SaveBackend, secondary: SaveBackend): SaveBackend {
   let failed = false;
@@ -303,16 +274,11 @@ export function withFallback(primary: SaveBackend, secondary: SaveBackend): Save
       const [best] = await readCopies(key);
       return best ? best.text : null;
     },
-    async discardStale(key, winner, stale) {
-      // Only a stale fallback left by a failed cleanup, while the primary works.
-      if (failed || winner.from !== 'primary' || stale.from !== 'secondary') return;
-      if (storedSaveTime(stale.text) >= storedSaveTime(winner.text)) return;
-      await removeIfUnchanged(secondary, key, stale.text).catch(() => {});
-    },
     async write(key, value) {
       if (!failed) {
         try {
           await primary.write(key, value);
+          // Only after a confirmed primary write (never on read/Continue).
           // Best-effort: if this fails, reads still prefer the newer primary copy.
           await secondary.remove(key).catch(() => {});
           return;
@@ -374,9 +340,9 @@ export interface LocalStore {
   writeEnvelope(env: SaveEnvelope, epoch?: number): Promise<void>;
   /**
    * Stored save, migrated to the current version; null if none. With two
-   * stored copies the newest valid one wins, and an older copy is discarded
-   * only after the winner validated. Throws `SaveRejectedError` if no copy
-   * is valid (deleting nothing).
+   * stored copies the newest valid one wins. Never deletes anything (an
+   * older fallback copy goes on the next successful primary write). Throws
+   * `SaveRejectedError` if no copy is valid.
    */
   readSave(): Promise<SaveEnvelope | null>;
   /** A new sim from the save; null if none. Throws `SaveRejectedError` if invalid. */
@@ -424,16 +390,12 @@ export function createLocalStore(backend: SaveBackend, options: LocalStoreOption
         : await backend.read(key).then((text) => (text === null ? [] : [{ text, from: 'primary' as const }]));
       if (copies.length === 0) return null;
       let firstError: unknown = null;
-      for (const [i, copy] of copies.entries()) {
-        let env: SaveEnvelope;
+      for (const copy of copies) {
         try {
-          env = parseSave(copy.text); // validates by loading into a scratch sim
+          return parseSave(copy.text); // validates by loading into a scratch sim
         } catch (err) {
-          firstError ??= err;
-          continue; // keep it; try the next copy
+          firstError ??= err; // keep it; try the next copy
         }
-        for (const stale of copies.slice(i + 1)) await backend.discardStale?.(key, copy, stale);
-        return env;
       }
       throw firstError;
     });
