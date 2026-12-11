@@ -16,11 +16,34 @@ import { createEnvelope, SAVE_KEY, type SaveEnvelope } from './schema';
 
 export type BackendKind = 'indexeddb' | 'localStorage' | 'memory';
 
+/** One stored copy of a save, as `SaveBackend.readCopies` returns it. */
+export interface SaveCopy {
+  readonly text: string;
+  readonly from: 'primary' | 'secondary';
+}
+
 export interface SaveBackend {
   readonly kind: BackendKind;
+  /** The current save text; never deletes anything. */
   read(key: string): Promise<string | null>;
   write(key: string, value: string): Promise<void>;
   remove(key: string): Promise<void>;
+  /**
+   * Removes `key` only if it still holds exactly `expected`; true if removed.
+   * Optional: without it callers fall back to read-compare-remove.
+   */
+  removeIf?(key: string, expected: string): Promise<boolean>;
+  /**
+   * Every stored copy, preferred first (fallback-aware backends). Never
+   * deletes anything; the caller validates before discarding (see
+   * `discardStale`).
+   */
+  readCopies?(key: string): Promise<SaveCopy[]>;
+  /**
+   * Called once `winner` has been validated: removes `stale` (an older copy
+   * from `readCopies`) if it is still exactly that snapshot.
+   */
+  discardStale?(key: string, winner: SaveCopy, stale: SaveCopy): Promise<void>;
 }
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -157,6 +180,12 @@ export function localStorageBackend(storage: StorageLike): SaveBackend {
     async remove(key) {
       storage.removeItem(key);
     },
+    async removeIf(key, expected) {
+      // Synchronous compare-and-remove: no other script runs in between.
+      if (storage.getItem(key) !== expected) return false;
+      storage.removeItem(key);
+      return true;
+    },
   };
 }
 
@@ -173,6 +202,11 @@ export function memoryBackend(): SaveBackend {
     },
     async remove(key) {
       map.delete(key);
+    },
+    async removeIf(key, expected) {
+      if (map.get(key) !== expected) return false;
+      map.delete(key);
+      return true;
     },
   };
 }
@@ -212,6 +246,15 @@ export function storedSaveTime(text: string): number {
   return typeof savedAt === 'number' && Number.isFinite(savedAt) ? savedAt : 0;
 }
 
+/** Removes `key` from `backend` only if it still holds `expected`. */
+async function removeIfUnchanged(backend: SaveBackend, key: string, expected: string): Promise<void> {
+  if (backend.removeIf) {
+    await backend.removeIf(key, expected);
+    return;
+  }
+  if ((await backend.read(key)) === expected) await backend.remove(key);
+}
+
 /**
  * `primary` with a same-session fallback. Once a primary operation fails
  * (after the primary's own retry) every later operation uses `secondary`, and
@@ -220,33 +263,51 @@ export function storedSaveTime(text: string): number {
  * `secondary` normally holds a value only when it was written while the
  * primary was failing (possibly in an earlier session). A successful primary
  * write deletes it, but that delete is best-effort, so a stale copy can
- * survive. A read therefore compares both copies by `storedSaveTime` and
- * returns the newer (the secondary on a tie, since it is only ever written
- * after a primary failure); when the primary's copy wins, the stale
- * secondary is deleted (best-effort again). `remove` clears both.
+ * survive. Reads therefore look at both copies, ordered by `storedSaveTime`
+ * (the secondary first on a tie, since it is only ever written after a
+ * primary failure). Reads never delete: `read` returns the preferred copy,
+ * `readCopies` returns both so the caller can validate them, and only
+ * `discardStale`, called after the winner validated, removes an older
+ * secondary copy, and only if it is still the exact snapshot compared.
+ * `remove` clears both.
  */
 export function withFallback(primary: SaveBackend, secondary: SaveBackend): SaveBackend {
   let failed = false;
+  const readCopies = async (key: string): Promise<SaveCopy[]> => {
+    if (failed) {
+      const text = await secondary.read(key);
+      return text === null ? [] : [{ text, from: 'secondary' }];
+    }
+    let main: string | null;
+    try {
+      main = await primary.read(key);
+    } catch {
+      failed = true;
+      const text = await secondary.read(key);
+      return text === null ? [] : [{ text, from: 'secondary' }];
+    }
+    // Read after the primary, so a fallback written meanwhile is seen.
+    const spare = await secondary.read(key).catch(() => null);
+    const copies: SaveCopy[] = [];
+    if (main !== null) copies.push({ text: main, from: 'primary' });
+    if (spare !== null) copies.push({ text: spare, from: 'secondary' });
+    if (copies.length === 2 && storedSaveTime(spare as string) >= storedSaveTime(main as string)) copies.reverse();
+    return copies;
+  };
   return {
     get kind() {
       return failed ? secondary.kind : primary.kind;
     },
+    readCopies,
     async read(key) {
-      if (!failed) {
-        const spare = await secondary.read(key).catch(() => null);
-        let main: string | null;
-        try {
-          main = await primary.read(key);
-        } catch {
-          failed = true;
-          return spare ?? secondary.read(key);
-        }
-        if (spare === null) return main;
-        if (main === null || storedSaveTime(spare) >= storedSaveTime(main)) return spare;
-        await secondary.remove(key).catch(() => {}); // stale copy left by a failed cleanup
-        return main;
-      }
-      return secondary.read(key);
+      const [best] = await readCopies(key);
+      return best ? best.text : null;
+    },
+    async discardStale(key, winner, stale) {
+      // Only a stale fallback left by a failed cleanup, while the primary works.
+      if (failed || winner.from !== 'primary' || stale.from !== 'secondary') return;
+      if (storedSaveTime(stale.text) >= storedSaveTime(winner.text)) return;
+      await removeIfUnchanged(secondary, key, stale.text).catch(() => {});
     },
     async write(key, value) {
       if (!failed) {
@@ -311,7 +372,12 @@ export interface LocalStore {
    * (default: now); if a `clearSave` came after it, the write is skipped.
    */
   writeEnvelope(env: SaveEnvelope, epoch?: number): Promise<void>;
-  /** Stored save, migrated to the current version; null if none. Throws `SaveRejectedError` if invalid. */
+  /**
+   * Stored save, migrated to the current version; null if none. With two
+   * stored copies the newest valid one wins, and an older copy is discarded
+   * only after the winner validated. Throws `SaveRejectedError` if no copy
+   * is valid (deleting nothing).
+   */
   readSave(): Promise<SaveEnvelope | null>;
   /** A new sim from the save; null if none. Throws `SaveRejectedError` if invalid. */
   loadGame(): Promise<GameSim | null>;
@@ -351,10 +417,26 @@ export function createLocalStore(backend: SaveBackend, options: LocalStoreOption
       await backend.write(key, text);
     });
   };
-  const readSave = async (): Promise<SaveEnvelope | null> => {
-    const text = await serial(() => backend.read(key));
-    return text === null ? null : parseSave(text);
-  };
+  const readSave = (): Promise<SaveEnvelope | null> =>
+    serial(async () => {
+      const copies: SaveCopy[] = backend.readCopies
+        ? await backend.readCopies(key)
+        : await backend.read(key).then((text) => (text === null ? [] : [{ text, from: 'primary' as const }]));
+      if (copies.length === 0) return null;
+      let firstError: unknown = null;
+      for (const [i, copy] of copies.entries()) {
+        let env: SaveEnvelope;
+        try {
+          env = parseSave(copy.text); // validates by loading into a scratch sim
+        } catch (err) {
+          firstError ??= err;
+          continue; // keep it; try the next copy
+        }
+        for (const stale of copies.slice(i + 1)) await backend.discardStale?.(key, copy, stale);
+        return env;
+      }
+      throw firstError;
+    });
   return {
     backend,
     get epoch() {
