@@ -1,6 +1,7 @@
 /**
  * Task board: jobs with an explicit state machine and atomic lease claims.
- * No role AI here; staff agents (Task 5) decide what to claim.
+ * No role AI here. Optional `role` and `requiredLeaseKeys` are stored so
+ * staff assignment can claim the right resources; agents decide who claims.
  *
  *   open ──tryClaimTask──▶ claimed ──startTask──▶ in_progress ──completeTask──▶ done
  *     ▲                       │                      │
@@ -14,6 +15,7 @@
  * Pure: no DOM, render, or UI imports.
  */
 
+import { ROLES, type RoleId } from '../config/recipes';
 import { acquireAll, areAllFree, hasOwn, parseLeaseKey, releaseAll, type LeaseKey, type LeaseMap, type TaskId } from './leases';
 import type { EntityId, EntityMap } from './types';
 
@@ -31,8 +33,18 @@ export interface Task {
   /** Keys this task holds right now (empty unless claimed / in progress). */
   leaseKeys: LeaseKey[];
   createdTick: number;
-  /** Higher runs first; ties broken by createdTick (oldest first) in Task 5. */
+  /** Higher runs first; ties broken by createdTick (oldest first), then id. */
   priority: number;
+  /**
+   * Role allowed to take this task. Omitted on bare board tasks, which
+   * auto-assign ignores. `cashier` may be stored but is never assigned.
+   */
+  role?: RoleId;
+  /**
+   * Leases to acquire on claim. Kept across release so reassignment can
+   * lock the same resources. Present whenever `role` was set at creation.
+   */
+  requiredLeaseKeys?: LeaseKey[];
 }
 
 export interface TaskBoardState {
@@ -51,6 +63,10 @@ export interface NewTask {
   kind: string;
   createdTick: number;
   priority?: number;
+  /** When set, the task is eligible for that role's auto-assign and reassign. */
+  role?: RoleId;
+  /** Acquired on claim. Ignored unless `role` is set. Deduped, order kept. */
+  requiredLeaseKeys?: readonly LeaseKey[];
 }
 
 export function createTaskBoard(): TaskBoardState {
@@ -62,10 +78,22 @@ export function isLive(state: TaskState): state is 'claimed' | 'in_progress' {
 }
 
 export function createTask(sim: TaskBoardHost, spec: NewTask): TaskId {
+  let requiredKeys: LeaseKey[] | undefined;
+  if (spec.role !== undefined) {
+    if (!hasOwn(ROLES, spec.role)) throw new Error(`createTask: unknown role "${String(spec.role)}"`);
+    requiredKeys = [];
+    const seen = new Set<string>();
+    for (const key of spec.requiredLeaseKeys ?? []) {
+      parseLeaseKey(key);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      requiredKeys.push(key);
+    }
+  }
   const board = sim.board;
   board.nextTaskSeq += 1;
   const id = `task_${board.nextTaskSeq}`;
-  board.tasks[id] = {
+  const task: Task = {
     id,
     kind: spec.kind,
     state: 'open',
@@ -74,6 +102,11 @@ export function createTask(sim: TaskBoardHost, spec: NewTask): TaskId {
     createdTick: spec.createdTick,
     priority: spec.priority ?? 0,
   };
+  if (spec.role !== undefined && requiredKeys !== undefined) {
+    task.role = spec.role;
+    task.requiredLeaseKeys = requiredKeys;
+  }
+  board.tasks[id] = task;
   return id;
 }
 

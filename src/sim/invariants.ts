@@ -5,7 +5,8 @@
  * Pure: no DOM, render, or UI imports.
  */
 
-import { parseLeaseKey, type LeaseKey } from './leases';
+import { ROLES } from '../config/recipes';
+import { hasOwn, parseLeaseKey, type LeaseKey } from './leases';
 import { getTask, isLive, type TaskBoardHost, type TaskBoardState, type TaskState } from './tasks';
 
 export class InvariantError extends Error {
@@ -103,6 +104,23 @@ export function assertValidTaskBoard(board: unknown): asserts board is TaskBoard
       fail(`task ${id} has bad leaseKeys`);
     }
     if (!Number.isFinite(t.createdTick) || !Number.isFinite(t.priority)) fail(`task ${id} has a bad createdTick or priority`);
+    if (hasOwn(t, 'role') && (typeof t.role !== 'string' || !hasOwn(ROLES, t.role))) {
+      fail(`task ${id} has unknown role ${String(t.role)}`);
+    }
+    if (hasOwn(t, 'requiredLeaseKeys')) {
+      const keys = t.requiredLeaseKeys;
+      if (!Array.isArray(keys) || !keys.every((k) => typeof k === 'string')) {
+        fail(`task ${id} has bad requiredLeaseKeys`);
+      } else {
+        for (const key of keys) {
+          try {
+            parseLeaseKey(key as LeaseKey);
+          } catch {
+            fail(`task ${id} has non-canonical required lease "${String(key)}"`);
+          }
+        }
+      }
+    }
   }
   assertLeaseInvariants({ board: board as unknown as TaskBoardState });
 }
