@@ -7,6 +7,10 @@ React HUD and an imperative Three.js renderer consume snapshots.
 > Stub README — controls, architecture, limitations and the manual E2E
 > checklist are filled in by later tasks.
 
+## Requirements
+
+- **Node.js 20+** (LTS recommended). The locked toolchain uses Vite 8 / Vitest 4 / TypeScript 7.
+
 ## Scripts
 
 | Command           | What it does                         |
