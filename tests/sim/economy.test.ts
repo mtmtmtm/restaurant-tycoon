@@ -209,7 +209,7 @@ describe('player schedule and day phases', () => {
     expect(sim.dispatch({ type: 'next_day' })).toEqual({ ok: true });
     expect(sim.phase).toBe('prep');
     expect(sim.getSnapshot().day).toBe(2);
-    expect(sim.ledger.costs).toEqual({ wages: 0, ingredients: 0, repairs: 0, furniture: 0 });
+    expect(sim.ledger.costs).toEqual({ wages: 0, ingredients: 0, repairs: 0, furniture: 0, expansion: 0 });
     expect(sim.getSnapshot().lastSummary?.day).toBe(1);
     expect(sim.dispatch({ type: 'next_day' }).ok).toBe(false);
     // And another day opens and closes.

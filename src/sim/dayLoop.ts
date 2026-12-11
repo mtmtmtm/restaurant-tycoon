@@ -37,6 +37,7 @@ import {
   type DayLedger,
   type DaySummary,
 } from './economy';
+import { recordRestaurantLevel } from '../empire/empire';
 import { hasOwn } from './leases';
 import { cancelServiceTasksOnBrokenStations, cancelServiceTask, planServiceTasks, requeueServiceWork, runServiceWork } from './orders';
 import { cancelForPartyLeave, payAndLeave, updateParties } from './parties';
@@ -215,7 +216,7 @@ export function endServiceDay(sim: ServiceHost, state: DayCycleState): DaySummar
   const wages = dailyWages(sim.staff);
   chargeMandatory(sim.empire, wages);
   state.ledger.costs.wages += wages;
-  sim.empire.restaurantLevel = levelForReputation(sim.empire.sharedReputation);
+  recordRestaurantLevel(sim.empire, levelForReputation(sim.empire.sharedReputation));
   const summary = buildDaySummary(sim, state);
 
   const service = sim.service;

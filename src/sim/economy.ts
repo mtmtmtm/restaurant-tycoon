@@ -102,9 +102,9 @@ export function dailyWages(staff: EntityMap<StaffMember>): number {
 
 // --- Day ledger and summary ---------------------------------------------------
 
-export type CostCategory = 'wages' | 'ingredients' | 'repairs' | 'furniture';
+export type CostCategory = 'wages' | 'ingredients' | 'repairs' | 'furniture' | 'expansion';
 
-export const COST_CATEGORIES: readonly CostCategory[] = ['wages', 'ingredients', 'repairs', 'furniture'];
+export const COST_CATEGORIES: readonly CostCategory[] = ['wages', 'ingredients', 'repairs', 'furniture', 'expansion'];
 
 /**
  * Money spent since this day's prep began (reset when the player moves from
@@ -120,7 +120,7 @@ export interface DayLedger {
 
 export function createLedger(empire: EmpireState): DayLedger {
   return {
-    costs: { wages: 0, ingredients: 0, repairs: 0, furniture: 0 },
+    costs: { wages: 0, ingredients: 0, repairs: 0, furniture: 0, expansion: 0 },
     reputationAtOpen: empire.sharedReputation,
     levelAtOpen: empire.restaurantLevel,
   };
@@ -162,6 +162,14 @@ export interface DaySummary {
   cashEnd: number;
   /** Cash is below the bailout floor: discretionary spending is blocked. */
   belowBailoutFloor: boolean;
+}
+
+/** Fills cost categories added after a save was written (`expansion`) with 0. */
+export function normalizeLedgerCosts(v: unknown): void {
+  if (typeof v !== 'object' || v === null) return;
+  const costs = (v as { costs?: unknown }).costs;
+  if (typeof costs !== 'object' || costs === null) return;
+  (costs as Partial<Record<CostCategory, number>>).expansion ??= 0;
 }
 
 export function isValidLedger(v: unknown): v is DayLedger {

@@ -12,14 +12,16 @@ import { validateLayout } from '../editor/validation';
 import { assertValidStaff, reassignStaff, setTaskPriority } from './agents';
 import type { CommandResult, SimCommand } from './commands';
 import { advanceDayCycle, beginClosing, beginService, startNextDay } from './dayLoop';
-import { canSpend, createLedger, forecastGuests, isValidLedger, spendFor, type DayLedger } from './economy';
+import { canSpend, createLedger, forecastGuests, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
 import { dayClockProblem, defaultSchedule, scheduleProblem, type DaySchedule } from './schedule';
 import { repairStation } from './wear';
 import { createIdState, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
 import { activeRestaurant, assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
+import { normalizeEmpireLevels } from '../empire/empire';
 import type { EmpireState } from '../empire/types';
+import { canUnlockSecondLocation } from '../empire/unlock';
 import { CATALOG } from '../config/catalog';
 import { hasOwn } from './leases';
 import { assertLoadableService, normalizeRestaurant } from './serviceLoad';
@@ -67,6 +69,7 @@ export class GameSim {
       cash: BALANCE.startingCash,
       sharedReputation: BALANCE.startingReputation,
       restaurantLevel: BALANCE.startingLevel,
+      highestRestaurantLevel: BALANCE.startingLevel,
       restaurants: { [restaurantId]: restaurant },
       activeRestaurantId: restaurantId,
     };
@@ -183,6 +186,10 @@ export class GameSim {
       case 'repair_equipment':
         if (this.state.phase !== 'prep') return { ok: false, reason: 'repair_equipment is only allowed in prep' };
         return repairStation(this, cmd.targetId);
+      case 'unlock_restaurant':
+        return this.unlockRestaurant();
+      case 'set_active_restaurant':
+        return this.setActiveRestaurant(cmd.restaurantId);
       default: {
         const unknown: never = cmd;
         return { ok: false, reason: `unknown command: ${String((unknown as { type?: string }).type)}` };
@@ -227,6 +234,59 @@ export class GameSim {
     const cost = n * BALANCE.dishBuyPrice;
     if (!spendFor(this, cost, 'ingredients')) return { ok: false, reason: `not enough cash (costs $${cost})` };
     activeRestaurant(this).inventory.ingredients += n;
+    return { ok: true };
+  }
+
+  /**
+   * Buys the second location: gates from `canUnlockSecondLocation`, cost via
+   * `spendFor` (debt floor applies, booked as `expansion`). The new site is a
+   * fresh starter whose trio waits on its own floor as `parkedStaff`.
+   */
+  private unlockRestaurant(): CommandResult {
+    if (this.state.phase !== 'prep') return { ok: false, reason: 'unlock_restaurant is only allowed in prep' };
+    const check = canUnlockSecondLocation(this.empire);
+    if (!check.ok) return { ok: false, reason: check.reasons.join('; '), reasons: check.reasons };
+    const ids = this.state.ids;
+    const id = nextId(ids, 'restaurant');
+    const n = Object.keys(this.empire.restaurants).length + 1;
+    const taken = new Set(Object.values(this.empire.restaurants).map((r) => r.name));
+    let name = `Restaurant ${n}`;
+    for (let k = n + 1; taken.has(name); k++) name = `Restaurant ${k}`;
+    // Build before paying: a build failure must not cost anything.
+    const { restaurant, staff } = splitStarter(buildStarterRestaurant({ ids, id, name }));
+    if (!spendFor(this, BALANCE.secondLocation.cost, 'expansion')) throw new Error('unlockRestaurant: spend failed after check');
+    this.empire.restaurants[id] = { ...restaurant, parkedStaff: staff };
+    return { ok: true, restaurantId: id };
+  }
+
+  /**
+   * Prep only: makes `restaurantId` the site that runs the next day. The
+   * outgoing site's staff are parked on its floor and the incoming site's
+   * staff come on duty; the shared board and service must be idle.
+   */
+  private setActiveRestaurant(restaurantId: unknown): CommandResult {
+    if (this.state.phase !== 'prep') return { ok: false, reason: 'set_active_restaurant is only allowed in prep' };
+    const { restaurants } = this.empire;
+    if (typeof restaurantId !== 'string' || !hasOwn(restaurants, restaurantId)) {
+      return { ok: false, reason: `unknown restaurant ${String(restaurantId)}` };
+    }
+    if (restaurantId === this.empire.activeRestaurantId) return { ok: true };
+    const busy = Object.values(this.board.tasks).some((t) => t.state !== 'done' && t.state !== 'cancelled');
+    const service = this.service;
+    if (
+      busy || Object.keys(this.board.leases).length > 0 || service.queue.length > 0
+      || Object.keys(service.parties).length > 0 || Object.keys(service.orders).length > 0
+      || Object.keys(service.work).length > 0
+    ) {
+      return { ok: false, reason: 'cannot switch restaurant while staff or service work is pending' };
+    }
+    const outgoing = activeRestaurant(this);
+    const incoming = restaurants[restaurantId]!;
+    for (const member of Object.values(this.state.staff)) delete member.travel;
+    outgoing.parkedStaff = this.state.staff;
+    this.state.staff = incoming.parkedStaff ?? {};
+    delete incoming.parkedStaff;
+    this.empire.activeRestaurantId = restaurantId;
     return { ok: true };
   }
 
@@ -292,8 +352,12 @@ export class GameSim {
       }
     }
     if (typeof next.empire !== 'object' || next.empire === null) throw new Error('GameSim.load: empire is invalid');
+    normalizeEmpireLevels(next.empire as EmpireState);
     if (next.ledger === undefined) next.ledger = createLedger(next.empire as EmpireState);
-    else if (!isValidLedger(next.ledger)) throw new Error('GameSim.load: ledger is invalid');
+    else {
+      normalizeLedgerCosts(next.ledger);
+      if (!isValidLedger(next.ledger)) throw new Error('GameSim.load: ledger is invalid');
+    }
     next.lastSummary ??= null;
     if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
       throw new Error('GameSim.load: empire.restaurants is invalid');
@@ -302,7 +366,27 @@ export class GameSim {
     const candidate = next as SimStateJSON;
     assertLoadableService(candidate);
     assertValidStaff(candidate.staff, activeRestaurant(candidate).grid);
+    assertValidParkedStaff(candidate);
     this.state = candidate;
     this.stream.setState(this.state.rngState);
+  }
+}
+
+/**
+ * Inactive sites' staff: each restaurant's `parkedStaff` must be valid on its
+ * own grid (tiles reserved there), the active site has none, and no staff id
+ * is both on duty and parked (or parked twice).
+ */
+function assertValidParkedStaff(state: SimStateJSON): void {
+  const seen = new Set(Object.keys(state.staff));
+  for (const [id, r] of Object.entries(state.empire.restaurants)) {
+    if (r.parkedStaff === undefined) continue;
+    if (id === state.empire.activeRestaurantId) throw new Error(`GameSim.load: active restaurant ${id} has parked staff`);
+    assertValidStaff(r.parkedStaff, r.grid);
+    for (const [sid, member] of Object.entries(r.parkedStaff)) {
+      if (seen.has(sid)) throw new Error(`GameSim.load: staff ${sid} appears at more than one restaurant`);
+      if (member.travel !== undefined) throw new Error(`GameSim.load: parked staff ${sid} is travelling`);
+      seen.add(sid);
+    }
   }
 }

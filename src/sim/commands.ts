@@ -34,12 +34,20 @@ export type SimCommand =
   /** Service: close the doors now (no more arrivals; guests drain). */
   | { type: 'close_day' }
   /** Summary: acknowledge the report and start the next day's prep. */
-  | { type: 'next_day' };
+  | { type: 'next_day' }
+  /**
+   * Prep: buy the second location (BALANCE.secondLocation gates and cost,
+   * soft-debt rules). Appends a starter restaurant; the active site is unchanged.
+   */
+  | { type: 'unlock_restaurant' }
+  /** Prep only: the site that runs the next day (staff on duty swap with it). */
+  | { type: 'set_active_restaurant'; restaurantId: string };
 
 /**
- * `objectId` / `staffId` are set by `place_object` / `hire_staff`. A failed
- * `open_day` lists every validation problem in `reasons` (joined in `reason`).
+ * `objectId` / `staffId` / `restaurantId` are set by `place_object` /
+ * `hire_staff` / `unlock_restaurant`. A failed `open_day` or
+ * `unlock_restaurant` lists every problem in `reasons` (joined in `reason`).
  */
 export type CommandResult =
-  | { ok: true; objectId?: string; staffId?: string }
+  | { ok: true; objectId?: string; staffId?: string; restaurantId?: string }
   | { ok: false; reason: string; reasons?: string[] };
