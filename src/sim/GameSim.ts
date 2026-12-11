@@ -19,7 +19,7 @@ import { activeRestaurant, assertValidService, createServiceState, startingInven
 import type { EmpireState } from '../empire/types';
 import { assertLoadableService, normalizeRestaurant } from './serviceLoad';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
-import { buildStarterRestaurant, hireStarterStaff } from './starters';
+import { buildStarterRestaurant, splitStarter } from './starters';
 import { createTaskBoard, type TaskBoardState } from './tasks';
 import {
   SIM_STATE_VERSION,
@@ -45,17 +45,20 @@ export class GameSim {
     const normalizedSeed = seed >>> 0;
     const ids = createIdState();
     const restaurantId = nextId(ids, 'restaurant');
-    const restaurant = layout === 'starter'
-      ? buildStarterRestaurant({ ids, id: restaurantId, name: 'Restaurant 1' })
+    const { restaurant, staff } = layout === 'starter'
+      ? splitStarter(buildStarterRestaurant({ ids, id: restaurantId, name: 'Restaurant 1' }))
       : {
-        id: restaurantId,
-        name: 'Restaurant 1',
-        inventory: startingInventory(),
-        tables: {},
-        stations: {},
-        objects: {},
+        restaurant: {
+          id: restaurantId,
+          name: 'Restaurant 1',
+          inventory: startingInventory(),
+          tables: {},
+          stations: {},
+          objects: {},
+        },
+        staff: {},
       };
-    const sim = new GameSim({
+    return new GameSim({
       version: SIM_STATE_VERSION,
       seed: normalizedSeed,
       tick: 0,
@@ -71,11 +74,9 @@ export class GameSim {
         activeRestaurantId: restaurantId,
       },
       board: createTaskBoard(),
-      staff: {},
+      staff,
       service: createServiceState(),
     });
-    if (layout === 'starter') hireStarterStaff(sim);
-    return sim;
   }
 
   /**

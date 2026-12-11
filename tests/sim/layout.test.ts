@@ -8,7 +8,8 @@ import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { interactionTilesOf, type PlacedObject } from '../../src/sim/layout';
 import { spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
-import { buildStarterRestaurant } from '../../src/sim/starters';
+import { registerStation } from '../../src/sim/service';
+import { buildStarterRestaurant, splitStarter, STARTER_STAFF } from '../../src/sim/starters';
 import { stepUntil } from './serviceFixture';
 
 const STATIONS: StationKind[] = ['fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin'];
@@ -51,18 +52,30 @@ describe('starter restaurant', () => {
     }
   });
 
-  it('buildStarterRestaurant matches the starter game layout and survives save/load', () => {
+  it('buildStarterRestaurant delivers the floor, stock and placed trio of the starter game, and survives save/load', () => {
     const sim = starterSim();
     const built = buildStarterRestaurant();
-    const live = structuredClone(activeRestaurant(sim));
-    live.grid = { ...live.grid!, actorsByTile: {} };
-    expect(built).toEqual(live);
-    expect(built.grid!.actorsByTile).toEqual({});
+    expect(Object.values(built.staff).map((s) => [s.role, s.tile])).toEqual(STARTER_STAFF.map((s) => [s.role, s.tile]));
+    for (const s of Object.values(built.staff)) expect(built.grid!.actorsByTile[tileKey(s.tile!)]).toEqual([s.id]);
+    const { restaurant, staff } = splitStarter(built);
+    expect(restaurant).toEqual(activeRestaurant(sim));
+    expect(staff).toEqual(sim.staff);
+    expect(restaurant).not.toHaveProperty('staff');
 
     const resumed = GameSim.newGame({ seed: 9 });
     resumed.load(sim.serialize());
     expect(resumed.serialize()).toEqual(sim.serialize());
     expect(validateLayout(resumed)).toEqual({ ok: true });
+  });
+
+  it('round-trips a mid-service save whose registry tiles are live destinations', () => {
+    const sim = starterSim(4);
+    expect(sim.dispatch({ type: 'open_day' })).toEqual({ ok: true });
+    spawnParty(sim, { size: 2 });
+    sim.step(200);
+    const resumed = GameSim.newGame({ seed: 9 });
+    resumed.load(sim.serialize());
+    expect(resumed.serialize()).toEqual(sim.serialize());
   });
 
   it('serves a party end to end with staff walking the starter floor', () => {
@@ -115,7 +128,7 @@ describe('layout validation', () => {
     expect(sim.getSnapshot().phase).toBe('prep');
   });
 
-  it('reports a missing station kind, a missing entrance and an unreachable table', () => {
+  it('reports a missing station kind and a missing entrance', () => {
     const sim = starterSim();
     const r = activeRestaurant(sim);
     for (const kind of ['bin', 'entrance'] as const) {
@@ -129,14 +142,81 @@ describe('layout validation', () => {
     expect(reasons).toContain('no bin');
   });
 
-  it('flags a table whose interaction tiles are all cut off', () => {
+  it('flags a table whose interaction tiles are all cut off, naming each tile', () => {
     const sim = starterSim();
     const [small] = objectsOf(sim, 'table_small');
-    for (const tile of interactionTilesOf(small!)) {
+    const tiles = interactionTilesOf(small!);
+    for (const tile of tiles) {
       expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: tile, rotation: 0 })).toMatchObject({ ok: true });
     }
     const result = validateLayout(sim);
-    expect(result.ok ? [] : result.reasons).toEqual([expect.stringMatching(new RegExp(`table_small ${small!.id}.*unreachable`))]);
+    expect(result.ok ? [] : result.reasons).toEqual(
+      tiles.map((t) => `table_small ${small!.id} interaction tile (${t.x},${t.y}) is unreachable`),
+    );
+  });
+
+  it('refuses to open when one table approach is blocked even though another is open', () => {
+    const sim = starterSim();
+    const small = objectsOf(sim, 'table_small').find((o) => o.origin.x === 5 && o.origin.y === 7)!;
+    expect(interactionTilesOf(small)).toEqual([{ x: 4, y: 7 }, { x: 6, y: 7 }]);
+    expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 4, y: 7 }, rotation: 0 })).toMatchObject({ ok: true });
+
+    const open = sim.dispatch({ type: 'open_day' });
+    expect(open).toEqual({
+      ok: false,
+      reason: `table_small ${small.id} interaction tile (4,7) is unreachable`,
+      reasons: [`table_small ${small.id} interaction tile (4,7) is unreachable`],
+    });
+    expect(sim.phase).toBe('prep');
+  });
+
+  it('refuses to open a kitchen sealed off from the dining room even with an entrance on each side', () => {
+    const sim = starterSim();
+    // Seal the doorway and the kitchen-side pass approaches.
+    for (const origin of [{ x: 8, y: 4 }, { x: 9, y: 4 }, { x: 4, y: 3 }, { x: 5, y: 3 }]) {
+      expect(sim.dispatch({ type: 'place_object', kind: 'decor', origin, rotation: 0 }), JSON.stringify(origin)).toMatchObject({ ok: true });
+    }
+    const sealed = validateLayout(sim);
+    expect(sealed.ok ? [] : sealed.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^cooker .*unreachable/)]));
+
+    // A second entrance on the kitchen side must not stitch the two parts together.
+    expect(sim.dispatch({ type: 'place_object', kind: 'entrance', origin: { x: 0, y: 2 }, rotation: 0 })).toMatchObject({ ok: true });
+    const open = sim.dispatch({ type: 'open_day' });
+    expect(open.ok).toBe(false);
+    const reasons = open.ok ? [] : open.reasons!;
+    expect(reasons).toContain('entrance tile (0,2) is cut off from entrance tile (6,10)');
+    expect(reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^cooker .*unreachable/)]));
+    expect(sim.phase).toBe('prep');
+  });
+
+  it('rejects a save whose layout-linked registry tile is not one of the object approaches', () => {
+    const sim = starterSim();
+    const save = sim.serialize();
+    const r = save.empire.restaurants[save.empire.activeRestaurantId]!;
+    const cooker = Object.values(r.objects).find((o) => o.kind === 'cooker')!;
+    r.stations[cooker.serviceId!]!.interactionTile = { x: 0, y: 4 }; // divider wall
+    const target = GameSim.newGame({ seed: 2 });
+    const before = target.serialize();
+    expect(() => target.load(save)).toThrow(/service tile 0,4 is not one of its interaction tiles/);
+    expect(target.serialize()).toEqual(before);
+  });
+
+  it('refuses to open when a live registry tile points away from the object', () => {
+    const sim = starterSim();
+    const r = activeRestaurant(sim);
+    const [cooker] = objectsOf(sim, 'cooker');
+    r.stations[cooker!.serviceId!]!.interactionTile = { x: 0, y: 2 }; // walkable, reachable, not an approach
+    const open = sim.dispatch({ type: 'open_day' });
+    expect(open.ok ? '' : open.reason).toBe(`cooker ${cooker!.id} service tile (0,2) is not one of its interaction tiles`);
+    expect(sim.phase).toBe('prep');
+  });
+
+  it('still loads legacy registry records that no placed object links to', () => {
+    const sim = GameSim.newGame({ seed: 5 });
+    registerStation(sim, 'cooker', { x: 40, y: 40 });
+    const resumed = GameSim.newGame({ seed: 6 });
+    resumed.load(sim.serialize());
+    expect(resumed.serialize()).toEqual(sim.serialize());
   });
 });
 

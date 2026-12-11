@@ -10,8 +10,9 @@
  *
  * Every table / station object owns one registry entry (`serviceId`), so the
  * service pipeline finds it. Its registry `interactionTile` is refreshed after
- * each edit: the first interaction tile reachable from an entrance, else the
- * first walkable one, else none.
+ * each edit: the first interaction tile reachable from the entrance area
+ * (`entranceReach`), else the first walkable one, else none. Load rejects a
+ * registry tile that is not one of the object's interaction tiles.
  *
  * Pure: no DOM, render, or UI imports.
  */
@@ -213,8 +214,29 @@ export function walkableFrom(grid: GridState, starts: readonly Tile[]): Tile[] {
   return order;
 }
 
+/**
+ * The one walkable area service works in: tiles connected to the first
+ * walkable entrance tile (object order). Entrance tiles outside it are
+ * returned as `cutOff`; they mean the floor is split into separate parts
+ * (for example a sealed doorway with an entrance on each side), and
+ * validation refuses that instead of treating the union of parts as one.
+ */
+export function entranceReach(r: RestaurantState): { reach: Set<string>; cutOff: Tile[] } {
+  const starts = entranceTiles(r);
+  if (!r.grid || starts.length === 0) return { reach: new Set(), cutOff: [] };
+  const reach = new Set(walkableFrom(r.grid, [starts[0]!]).map(tileKey));
+  return { reach, cutOff: starts.filter((t) => !reach.has(tileKey(t))) };
+}
+
 export function reachableKeys(r: RestaurantState): Set<string> {
-  return r.grid ? new Set(walkableFrom(r.grid, entranceTiles(r)).map(tileKey)) : new Set();
+  return entranceReach(r).reach;
+}
+
+/** Registry entry (table or station) linked to a placed object, if any. */
+export function linkedEntry(r: RestaurantState, obj: PlacedObject): { interactionTile?: Tile } | undefined {
+  if (obj.serviceId === undefined) return undefined;
+  const map: EntityMap<{ interactionTile?: Tile }> = isTableKind(obj.kind) ? r.tables : r.stations;
+  return hasOwn(map, obj.serviceId) ? map[obj.serviceId] : undefined;
 }
 
 /** Re-picks each table / station's registry interaction tile for the current floor. */
@@ -222,8 +244,7 @@ export function refreshInteractionTiles(r: RestaurantState): void {
   const grid = r.grid;
   const reach = reachableKeys(r);
   for (const obj of sortedObjects(r)) {
-    if (obj.serviceId === undefined) continue;
-    const entry = isTableKind(obj.kind) ? r.tables[obj.serviceId] : r.stations[obj.serviceId];
+    const entry = linkedEntry(r, obj);
     if (!entry) continue;
     const tiles = interactionTilesOf(obj);
     const pick = tiles.find((t) => reach.has(tileKey(t))) ?? (grid ? tiles.find((t) => isWalkable(grid, t)) : undefined);
@@ -256,6 +277,12 @@ export function assertValidObjects(restaurantId: string, r: RestaurantState): vo
           : (hasOwn(r.stations, sid) && r.stations[sid]!.kind === CATALOG[obj.kind].station ? r.stations[sid] : undefined);
       if (!entry || linked.has(sid!)) fail(`object ${id} has an invalid service link`);
       linked.add(sid!);
+      // Service walks to the registry tile, so it must be one of the object's
+      // own approaches (absent is allowed: refresh clears it when none is walkable).
+      const at = entry!.interactionTile;
+      if (at !== undefined && !interactionTilesOf(obj).some((t) => t.x === at.x && t.y === at.y)) {
+        fail(`object ${id} service tile ${at.x},${at.y} is not one of its interaction tiles`);
+      }
     } else if (obj.serviceId !== undefined) {
       fail(`object ${id} has an unexpected service link`);
     }

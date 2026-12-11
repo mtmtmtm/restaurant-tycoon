@@ -16,10 +16,13 @@
  * one-tile approach. The kitchen reaches the dining room through
  * the door; the pass has a chef side (y 3) and a waiter side (y 5).
  *
- * Staff live on the sim, not the restaurant: `buildStarterRestaurant`
- * returns the floor, registries and stock; `hireStarterStaff` adds and
- * places the chef / waiter / cleaner trio (`GameSim.newGame` with
- * `layout: 'starter'` does both).
+ * `buildStarterRestaurant()` returns the whole starter: floor, registries,
+ * BALANCE stock, and the chef / waiter / cleaner trio already placed (their
+ * records in `staff`, their tiles reserved on the grid). Staff are owned by
+ * the sim, not the restaurant record, so `GameSim.newGame({ layout:
+ * 'starter' })` moves `staff` into the sim (`splitStarter`) and stores the
+ * rest as the restaurant. Callers that keep a `StarterRestaurant` as a plain
+ * `RestaurantState` should do the same split first.
  *
  * Pure: no DOM, render, or UI imports.
  */
@@ -27,12 +30,11 @@
 import type { ObjectKind } from '../config/catalog';
 import type { RoleId } from '../config/recipes';
 import type { RestaurantState } from '../empire/types';
-import { addStaff, placeStaff } from './agents';
-import { createGrid } from './grid';
+import { createGrid, reserveActorTile } from './grid';
 import { createIdState, nextId, type IdState } from './ids';
 import { addObject, type Rotation } from './layout';
-import { startingInventory, type ServiceHost } from './service';
-import type { EntityId, Tile } from './types';
+import { startingInventory } from './service';
+import type { EntityId, EntityMap, StaffMember, Tile } from './types';
 
 export const STARTER_SIZE = { width: 12, height: 11 } as const;
 
@@ -61,18 +63,23 @@ export const STARTER_STAFF: readonly { role: RoleId; tile: Tile }[] = [
   { role: 'cleaner', tile: { x: 10, y: 2 } },
 ];
 
+/** A starter restaurant plus its placed trio (staff records the sim will own). */
+export type StarterRestaurant = RestaurantState & { staff: EntityMap<StaffMember> };
+
 /**
- * Starter floor with registered tables / stations and BALANCE starting stock.
+ * Starter floor with registered tables / stations, BALANCE starting stock,
+ * and the trio placed on `STARTER_STAFF` tiles (grid reservations included).
  * Pass the sim's `ids` (and the restaurant id) so minted ids never collide;
  * with no options a fresh id space is used, which matches a new game.
  */
-export function buildStarterRestaurant(opts: { ids?: IdState; id?: EntityId; name?: string } = {}): RestaurantState {
+export function buildStarterRestaurant(opts: { ids?: IdState; id?: EntityId; name?: string } = {}): StarterRestaurant {
   const ids = opts.ids ?? createIdState();
   const id = opts.id ?? nextId(ids, 'restaurant');
+  const grid = createGrid(STARTER_SIZE.width, STARTER_SIZE.height, STARTER_WALLS);
   const r: RestaurantState = {
     id,
     name: opts.name ?? 'Restaurant 1',
-    grid: createGrid(STARTER_SIZE.width, STARTER_SIZE.height, STARTER_WALLS),
+    grid,
     inventory: startingInventory(),
     tables: {},
     stations: {},
@@ -82,14 +89,17 @@ export function buildStarterRestaurant(opts: { ids?: IdState; id?: EntityId; nam
     const res = addObject(r, ids, o.kind, o.origin, o.rotation);
     if (!res.ok) throw new Error(`buildStarterRestaurant: ${o.kind} at ${o.origin.x},${o.origin.y}: ${res.reason}`);
   }
-  return r;
+  const staff: EntityMap<StaffMember> = {};
+  for (const { role, tile } of STARTER_STAFF) {
+    const staffId = nextId(ids, 'staff');
+    if (!reserveActorTile(grid, tile, staffId)) throw new Error(`buildStarterRestaurant: cannot place ${role} at ${tile.x},${tile.y}`);
+    staff[staffId] = { id: staffId, role, tile: { ...tile } };
+  }
+  return { ...r, staff };
 }
 
-/** Hires the starter trio onto the active restaurant's floor. */
-export function hireStarterStaff(sim: ServiceHost): EntityId[] {
-  return STARTER_STAFF.map(({ role, tile }) => {
-    const staffId = addStaff(sim, role);
-    if (!placeStaff(sim, staffId, tile)) throw new Error(`hireStarterStaff: cannot place ${role} at ${tile.x},${tile.y}`);
-    return staffId;
-  });
+/** Separates the trio (for the sim) from the restaurant record (for the empire). */
+export function splitStarter(starter: StarterRestaurant): { restaurant: RestaurantState; staff: EntityMap<StaffMember> } {
+  const { staff, ...restaurant } = starter;
+  return { restaurant, staff };
 }
