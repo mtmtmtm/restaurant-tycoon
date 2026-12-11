@@ -190,13 +190,28 @@ describe('clearSave vs queued autosave', () => {
     expect(await store.hasSave()).toBe(false);
   });
 
-  it('with a slow backend, an in-flight write lands before the clear', async () => {
+  it('an in-flight write (already inside the backend) lands before the clear', async () => {
     const inner = memoryBackend();
+    const order: string[] = [];
+    let entered!: () => void;
+    const writeStarted = new Promise<void>((r) => { entered = r; });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let gated = true;
     const slow: SaveBackend = {
       kind: 'memory',
       read: (k) => inner.read(k),
-      write: async (k, v) => { await new Promise((r) => setTimeout(r, 5)); await inner.write(k, v); },
-      remove: (k) => inner.remove(k),
+      write: async (k, v) => {
+        order.push('write-start');
+        if (gated) {
+          gated = false;
+          entered();
+          await gate;
+        }
+        await inner.write(k, v);
+        order.push('write-finish');
+      },
+      remove: async (k) => { order.push('remove'); await inner.remove(k); },
     };
     const store = createLocalStore(slow);
     const sim = GameSim.newGame({ seed: 3 });
@@ -204,9 +219,14 @@ describe('clearSave vs queued autosave', () => {
     saver.dispatch({ type: 'open_day' });
     saver.step(1);
     saver.saveNow();
+    await writeStarted; // the write is now running inside the backend
+    expect(order).toEqual(['write-start']);
     const cleared = store.clearSave();
+    release();
     await saver.flush();
     await cleared;
+    expect(order.slice(0, 2)).toEqual(['write-start', 'write-finish']);
+    expect(order.at(-1)).toBe('remove');
     expect(await store.hasSave()).toBe(false);
 
     // Saves after the clear still work.
@@ -240,5 +260,138 @@ describe('autosave onError', () => {
     await expect(saver.flush()).resolves.toBeUndefined();
     expect(calls).toBe(2);
     expect((await store.loadGame())!.tick).toBe(sim.tick);
+  });
+});
+
+describe('task 11 fix-2: fractional id counters', () => {
+  it('a starter envelope whose only change is ids.counters.party = 0.5 is rejected; live sim unchanged', async () => {
+    const env: Json = JSON.parse(JSON.stringify(createLocalStore(memoryBackend(), { now: () => 5 }).envelopeFor(GameSim.newGame({ seed: 3 }))));
+    env.sim.ids.counters.party = 0.5;
+    const text = JSON.stringify(env);
+    expect(() => parseSave(text)).toThrow(SaveRejectedError);
+
+    const storage = new MemoryStorage();
+    storage.setItem(SAVE_KEY, text);
+    const store = createLocalStore(localStorageBackend(storage));
+    const live = GameSim.newGame({ seed: 1 });
+    const before = JSON.stringify(live.serialize());
+    await expect(store.loadInto(live)).rejects.toBeInstanceOf(SaveRejectedError);
+    await expect(store.loadGame()).rejects.toBeInstanceOf(SaveRejectedError);
+    expect(JSON.stringify(live.serialize())).toBe(before);
+    expect(() => live.load(env.sim)).toThrow(/ids\.counters\.party/);
+    expect(JSON.stringify(live.serialize())).toBe(before);
+  });
+
+  it('rejects other non-integer counters (fraction on any prefix, negative fraction)', () => {
+    const live = GameSim.newGame({ seed: 2 });
+    const before = JSON.stringify(live.serialize());
+    for (const [prefix, n] of [['staff', 4.25], ['order', 1e-9], ['restaurant', 1.5], ['party', -0.5]] as const) {
+      const s = JSON.parse(before);
+      s.ids.counters[prefix] = n;
+      expect(() => live.load(s)).toThrow(/ids\.counters/);
+      expect(JSON.stringify(live.serialize())).toBe(before);
+    }
+  });
+
+  it('missing optional counters still load', () => {
+    const s: Json = GameSim.newGame({ seed: 2 }).serialize();
+    delete s.ids.counters.party;
+    const sim = GameSim.newGame({ seed: 9 });
+    sim.load(s as any);
+    expect(sim.ids.counters.party).toBeUndefined();
+  });
+
+  it('oversized integer counters still load and saturate (fail closed on mint, not on load)', () => {
+    const s: Json = GameSim.newGame({ seed: 2 }).serialize();
+    s.ids.counters.party = 2 ** 60;
+    s.ids.counters.staff = 2 ** 60;
+    const sim = GameSim.newGame({ seed: 9 });
+    sim.load(s as any);
+    expect(sim.ids.counters.party).toBe(Number.MAX_SAFE_INTEGER);
+    expect(sim.ids.counters.staff).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it('a mid-service save with a fractional party counter cannot reach play (no throw on arrival)', async () => {
+    const env = validEnvelope();
+    env.sim.ids.counters.party = 0.5;
+    const storage = new MemoryStorage();
+    storage.setItem(SAVE_KEY, JSON.stringify(env));
+    const live = GameSim.newGame({ seed: 1 });
+    await expect(createLocalStore(localStorageBackend(storage)).loadInto(live)).rejects.toBeInstanceOf(SaveRejectedError);
+    live.dispatch({ type: 'open_day' });
+    expect(() => live.step(2000)).not.toThrow();
+  });
+});
+
+/** localStorage stand-in whose removeItem can be made to throw. */
+class FlakyRemoveStorage extends MemoryStorage {
+  failRemove = false;
+  override removeItem(key: string): void {
+    if (this.failRemove) throw new Error('removeItem failed');
+    super.removeItem(key);
+  }
+}
+
+describe('task 11 fix-2: newer IndexedDB save wins over a stale fallback copy', () => {
+  it('cleanup failure after a successful IndexedDB write: loads the newer save now and after reopening', async () => {
+    const real = new IDBFactory();
+    const storage = new FlakyRemoveStorage();
+    const older = GameSim.newGame({ seed: 1 });
+    await createLocalStore(localStorageBackend(storage), { now: () => 100 }).saveGame(older);
+
+    const newer = GameSim.newGame({ seed: 1 });
+    newer.dispatch({ type: 'open_day' });
+    newer.step(4);
+    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }), { now: () => 200 });
+    storage.failRemove = true;
+    await store.saveGame(newer);
+    storage.failRemove = false;
+    expect(store.backend.kind).toBe('indexeddb');
+    expect(JSON.parse(await indexedDbBackend(real).read(SAVE_KEY) as string).savedAt).toBe(200);
+
+    expect((await store.readSave())!.savedAt).toBe(200);
+    expect((await store.loadGame())!.serialize()).toEqual(newer.serialize());
+
+    const reopened = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }));
+    expect((await reopened.readSave())!.savedAt).toBe(200);
+    expect((await reopened.loadGame())!.serialize()).toEqual(newer.serialize());
+  });
+
+  it('the newer save still wins while the stale copy cannot be removed at all', async () => {
+    const real = new IDBFactory();
+    const storage = new FlakyRemoveStorage();
+    await createLocalStore(localStorageBackend(storage), { now: () => 100 }).saveGame(GameSim.newGame({ seed: 1 }));
+    storage.failRemove = true;
+    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }), { now: () => 200 });
+    const newer = GameSim.newGame({ seed: 5 });
+    await store.saveGame(newer);
+    expect((await store.readSave())!.savedAt).toBe(200);
+    const reopened = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }));
+    expect((await reopened.loadGame())!.serialize()).toEqual(newer.serialize());
+  });
+
+  it('a stale fallback copy is cleaned up on read once removal works again', async () => {
+    const real = new IDBFactory();
+    const storage = new FlakyRemoveStorage();
+    await createLocalStore(localStorageBackend(storage), { now: () => 100 }).saveGame(GameSim.newGame({ seed: 1 }));
+    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }), { now: () => 200 });
+    storage.failRemove = true;
+    await store.saveGame(GameSim.newGame({ seed: 5 }));
+    storage.failRemove = false;
+    expect(storage.getItem(SAVE_KEY)).not.toBeNull();
+    expect((await store.readSave())!.savedAt).toBe(200);
+    expect(storage.getItem(SAVE_KEY)).toBeNull();
+  });
+
+  it('a strictly newer fallback copy still wins over an older IndexedDB save', async () => {
+    const real = new IDBFactory();
+    const storage = new MemoryStorage();
+    await createLocalStore(indexedDbBackend(real), { now: () => 100 }).saveGame(GameSim.newGame({ seed: 1 }));
+    const newer = GameSim.newGame({ seed: 1 });
+    newer.dispatch({ type: 'open_day' });
+    await createLocalStore(localStorageBackend(storage), { now: () => 300 }).saveGame(newer);
+    const store = createLocalStore(await openSaveBackend({ indexedDB: real, localStorage: storage }));
+    expect((await store.readSave())!.savedAt).toBe(300);
+    expect((await store.loadGame())!.serialize()).toEqual(newer.serialize());
   });
 });

@@ -333,6 +333,7 @@ export class GameSim {
     const next = cloneJSON(state);
     const scalar = scalarProblem(next);
     if (scalar) throw new Error(`GameSim.load: ${scalar}`);
+    saturateIdCounters(next.ids.counters);
     if (next.board === undefined) next.board = createTaskBoard();
     else assertValidTaskBoard(next.board);
     if (next.staff === undefined) next.staff = {};
@@ -432,10 +433,20 @@ function scalarProblem(state: LoadableSimState): string | null {
   if (typeof ids !== 'object' || ids === null || typeof ids.counters !== 'object' || ids.counters === null || Array.isArray(ids.counters)) {
     return 'ids is invalid';
   }
+  // Integers only: a fraction would load and then throw in `nextId` at the
+  // first arrival. Integers past the safe range are allowed and saturated by
+  // `saturateIdCounters` (minting then fails closed with IdExhaustedError).
   for (const [prefix, n] of Object.entries(ids.counters)) {
-    if (typeof n !== 'number' || Number.isNaN(n) || n < 0) return `ids.counters.${prefix} is ${JSON.stringify(n)}`;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return `ids.counters.${prefix} is ${JSON.stringify(n)}`;
   }
   return null;
+}
+
+/** Clamps integer id counters past `Number.MAX_SAFE_INTEGER` to that limit, so every counter is a safe integer. */
+function saturateIdCounters(counters: Record<string, number>): void {
+  for (const [prefix, n] of Object.entries(counters)) {
+    if (n > Number.MAX_SAFE_INTEGER) counters[prefix] = Number.MAX_SAFE_INTEGER;
+  }
 }
 
 /**

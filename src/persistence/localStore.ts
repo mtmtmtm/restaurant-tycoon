@@ -196,14 +196,34 @@ export function browserStorageEnv(): StorageEnv {
 }
 
 /**
+ * Write time of a stored save, for choosing between two copies: the
+ * envelope's `savedAt`, 0 for a legacy (v0) save or a missing/invalid
+ * `savedAt`, and -Infinity for text that is not JSON at all.
+ */
+export function storedSaveTime(text: string): number {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return Number.NEGATIVE_INFINITY;
+  }
+  if (typeof raw !== 'object' || raw === null) return Number.NEGATIVE_INFINITY;
+  const savedAt = (raw as { savedAt?: unknown }).savedAt;
+  return typeof savedAt === 'number' && Number.isFinite(savedAt) ? savedAt : 0;
+}
+
+/**
  * `primary` with a same-session fallback. Once a primary operation fails
  * (after the primary's own retry) every later operation uses `secondary`, and
  * `kind` reports it.
  *
- * Invariant: `secondary` holds a value for a key only when it is newer than
- * the primary's (written while the primary was failing, possibly in an
- * earlier session), so a read prefers it and a successful primary write
- * deletes it. `remove` clears both.
+ * `secondary` normally holds a value only when it was written while the
+ * primary was failing (possibly in an earlier session). A successful primary
+ * write deletes it, but that delete is best-effort, so a stale copy can
+ * survive. A read therefore compares both copies by `storedSaveTime` and
+ * returns the newer (the secondary on a tie, since it is only ever written
+ * after a primary failure); when the primary's copy wins, the stale
+ * secondary is deleted (best-effort again). `remove` clears both.
  */
 export function withFallback(primary: SaveBackend, secondary: SaveBackend): SaveBackend {
   let failed = false;
@@ -213,13 +233,18 @@ export function withFallback(primary: SaveBackend, secondary: SaveBackend): Save
     },
     async read(key) {
       if (!failed) {
-        const newer = await secondary.read(key).catch(() => null);
-        if (newer !== null) return newer;
+        const spare = await secondary.read(key).catch(() => null);
+        let main: string | null;
         try {
-          return await primary.read(key);
+          main = await primary.read(key);
         } catch {
           failed = true;
+          return spare ?? secondary.read(key);
         }
+        if (spare === null) return main;
+        if (main === null || storedSaveTime(spare) >= storedSaveTime(main)) return spare;
+        await secondary.remove(key).catch(() => {}); // stale copy left by a failed cleanup
+        return main;
       }
       return secondary.read(key);
     },
@@ -227,6 +252,7 @@ export function withFallback(primary: SaveBackend, secondary: SaveBackend): Save
       if (!failed) {
         try {
           await primary.write(key, value);
+          // Best-effort: if this fails, reads still prefer the newer primary copy.
           await secondary.remove(key).catch(() => {});
           return;
         } catch {
