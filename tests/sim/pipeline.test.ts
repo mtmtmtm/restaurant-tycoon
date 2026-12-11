@@ -93,6 +93,21 @@ describe('golden path: party of 2', () => {
     const { sim, tables } = serviceSim({ tables: [2, 2] });
     const a = spawnParty(sim, { size: 1 });
     const b = spawnParty(sim, { size: 1 });
+
+    // Right after the first delivery, each plate sits on the table of the party that ordered it.
+    const served = () => Object.values(sim.service.orders).filter((o) => o.status === 'served');
+    stepUntil(sim, () => served().length > 0);
+    const restaurant = activeRestaurant(sim);
+    for (const o of served()) {
+      expect(sim.service.parties[o.partyId]!.tableId).toBe(o.tableId);
+      expect(restaurant.tables[o.tableId]!.partyId).toBe(o.partyId);
+    }
+    for (const t of Object.values(restaurant.tables)) {
+      const onTable = served().filter((o) => o.tableId === t.id).length;
+      expect(t.plates).toBe(onTable);
+      if (onTable > 0) expect(t.partyId).toBe(served().find((o) => o.tableId === t.id)!.partyId);
+    }
+
     stepUntil(sim, () => sim.service.parties[a]!.status === 'paid' && sim.service.parties[b]!.status === 'paid');
 
     const pa = sim.service.parties[a]!;

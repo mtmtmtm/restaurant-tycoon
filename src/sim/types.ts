@@ -6,6 +6,7 @@ import type { RoleId } from '../config/recipes';
 import type { EmpireState } from '../empire/types';
 import type { IdState } from './ids';
 import type { ServiceState } from './service';
+import type { LoadableRestaurantState } from './serviceLoad';
 import type { TaskBoardState } from './tasks';
 
 export type SimPhase = 'prep' | 'service' | 'closing' | 'summary';
@@ -49,12 +50,21 @@ export interface SimStateJSON {
   service: ServiceState;
 }
 
+/** Empire as an earlier save may hold it: restaurants may lack service fields. */
+export type LoadableEmpireState = Omit<EmpireState, 'restaurants'> & {
+  restaurants: EntityMap<LoadableRestaurantState>;
+};
+
 /**
  * What `GameSim.load` accepts: the current state, or an earlier version-1
- * shape missing `board`, `staff` and/or `service` (each loaded empty), whose
- * restaurants may lack `inventory` (starting stock), `tables` or `stations`.
+ * shape missing `board`, `staff` and/or `service`, whose restaurants may lack
+ * `inventory` (starting stock), `tables` or `stations` (empty). A missing
+ * `service` loads empty only when the save has no in-flight service work
+ * (no pending service tasks, seated tables or reserved stock); otherwise the
+ * load is rejected.
  */
-export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service'> & {
+export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service' | 'empire'> & {
+  empire: LoadableEmpireState;
   board?: TaskBoardState;
   staff?: EntityMap<StaffMember>;
   service?: ServiceState;

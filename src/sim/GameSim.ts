@@ -14,7 +14,8 @@ import { createIdState, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
 import { assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
-import type { EmpireState, RestaurantState } from '../empire/types';
+import type { EmpireState } from '../empire/types';
+import { assertLoadableService, normalizeRestaurant } from './serviceLoad';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
 import { createTaskBoard, type TaskBoardState } from './tasks';
 import {
@@ -147,9 +148,9 @@ export class GameSim {
 
   /**
    * Replaces the state. Accepts the current shape and the earlier version-1
-   * shape missing `board` and/or `staff` (each missing map is empty). A board
-   * or staff map that is present is validated first; a bad one throws and
-   * leaves the current state alone.
+   * shapes described on `LoadableSimState`. The whole candidate (board, staff,
+   * restaurants, and service cross-checked against board and restaurant) is
+   * validated first; a bad one throws and leaves the current state alone.
    */
   load(state: LoadableSimState): void {
     if (state.version !== SIM_STATE_VERSION) {
@@ -162,12 +163,13 @@ export class GameSim {
     assertValidStaff(next.staff);
     if (next.service === undefined) next.service = createServiceState();
     else assertValidService(next.service);
-    for (const r of Object.values(next.empire.restaurants) as Partial<RestaurantState>[]) {
-      r.inventory ??= startingInventory();
-      r.tables ??= {};
-      r.stations ??= {};
+    if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
+      throw new Error('GameSim.load: empire.restaurants is invalid');
     }
-    this.state = next as SimStateJSON;
+    for (const [id, r] of Object.entries(next.empire.restaurants)) normalizeRestaurant(id, r);
+    const candidate = next as SimStateJSON;
+    assertLoadableService(candidate);
+    this.state = candidate;
     this.stream.setState(this.state.rngState);
   }
 }
