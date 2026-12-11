@@ -15,7 +15,7 @@ import { advanceDayCycle, beginClosing, beginService, startNextDay } from './day
 import { canSpend, createLedger, forecastGuests, isValidCosts, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
 import { dayClockProblem, defaultSchedule, scheduleProblem, type DaySchedule } from './schedule';
 import { repairStation } from './wear';
-import { advanceCounterPast, createIdState, nextId, type IdState } from './ids';
+import { advanceCounterPast, createIdState, IdExhaustedError, nextId, type IdState } from './ids';
 import { assertValidTaskBoard } from './invariants';
 import { createRng, type Rng } from './rng';
 import { activeRestaurant, assertValidService, createServiceState, startingInventory, type ServiceState } from './service';
@@ -250,14 +250,26 @@ export class GameSim {
     // A stale counter (an older or hand-edited save) must never hand out an id
     // already in use: that would overwrite a site, or clash with its crew.
     advanceEmpireCounters(this.state);
-    let id = nextId(ids, 'restaurant');
-    while (hasOwn(this.empire.restaurants, id)) id = nextId(ids, 'restaurant');
     const n = Object.keys(this.empire.restaurants).length + 1;
     const taken = new Set(Object.values(this.empire.restaurants).map((r) => r.name));
     let name = `Restaurant ${n}`;
     for (let k = n + 1; taken.has(name); k++) name = `Restaurant ${k}`;
-    // Build before paying: a build failure must not cost anything.
-    const { restaurant, staff } = splitStarter(buildStarterRestaurant({ ids, id, name }));
+    // Allocate and build before paying: running out of ids must not cost
+    // anything or leave counters moved. `nextId` strictly advances or throws,
+    // so the collision loop ends.
+    const counters = { ...ids.counters };
+    let built: ReturnType<typeof splitStarter>;
+    let id: string;
+    try {
+      id = nextId(ids, 'restaurant');
+      while (hasOwn(this.empire.restaurants, id)) id = nextId(ids, 'restaurant');
+      built = splitStarter(buildStarterRestaurant({ ids, id, name }));
+    } catch (err) {
+      if (!(err instanceof IdExhaustedError)) throw err;
+      ids.counters = counters;
+      return { ok: false, reason: `cannot open another restaurant: ${err.message}` };
+    }
+    const { restaurant, staff } = built;
     if (!spendFor(this, BALANCE.secondLocation.cost, 'expansion')) throw new Error('unlockRestaurant: spend failed after check');
     this.empire.restaurants[id] = { ...restaurant, parkedStaff: staff };
     return { ok: true, restaurantId: id };

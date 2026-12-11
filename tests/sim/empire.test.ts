@@ -5,6 +5,7 @@ import { canUnlockSecondLocation } from '../../src/empire/unlock';
 import type { EmpireState } from '../../src/empire/types';
 import { DEBT_BAILOUT_FLOOR } from '../../src/sim/economy';
 import { GameSim } from '../../src/sim/GameSim';
+import { advanceCounterPast, createIdState, IdExhaustedError, nextId } from '../../src/sim/ids';
 import { activeRestaurant } from '../../src/sim/service';
 import type { LoadableSimState } from '../../src/sim/types';
 import { stepUntil } from './serviceFixture';
@@ -390,5 +391,125 @@ describe('task 10 fix-1 regressions', () => {
     const e = empire({ restaurantLevel: 3, highestRestaurantLevel: 1 });
     recordRestaurantLevel(e, 2);
     expect(e.highestRestaurantLevel).toBe(3);
+  });
+});
+
+describe('task 10 fix-2 regressions', () => {
+  const MAX = Number.MAX_SAFE_INTEGER;
+
+  function loadQualified(mutate: (s: LoadableSimState) => void): GameSim {
+    const saved = qualifiedSim().serialize() as LoadableSimState;
+    mutate(saved);
+    const target = GameSim.newGame({ seed: 2 });
+    target.load(saved);
+    return target;
+  }
+
+  /** Renames the active site (key, record id and empire pointer). */
+  function renameActive(s: LoadableSimState, to: string): void {
+    const from = s.empire.activeRestaurantId;
+    const r = s.empire.restaurants[from]!;
+    delete s.empire.restaurants[from];
+    s.empire.restaurants[to] = { ...r, id: to };
+    s.empire.activeRestaurantId = to;
+  }
+
+  function expectUnlockFailsClosed(sim: GameSim): void {
+    const before = structuredClone({ empire: sim.empire, staff: sim.staff, ids: sim.ids });
+    const t0 = performance.now();
+    const res = sim.dispatch({ type: 'unlock_restaurant' });
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error('unlock should fail');
+    expect(res.reason).toMatch(/id/i);
+    expect(sim.empire).toEqual(before.empire);
+    expect(sim.staff).toEqual(before.staff);
+    expect(sim.ids).toEqual(before.ids);
+    expect(() => GameSim.newGame({ seed: 3 }).load(sim.serialize())).not.toThrow();
+  }
+
+  it('nextId throws at the safe-integer limit and leaves the counter alone', () => {
+    const ids = createIdState();
+    ids.counters.staff = MAX - 1;
+    expect(nextId(ids, 'staff')).toBe(`staff_${MAX}`);
+    expect(() => nextId(ids, 'staff')).toThrow(IdExhaustedError);
+    expect(ids.counters.staff).toBe(MAX);
+  });
+
+  it('nextId rejects a counter that is not a safe non-negative integer', () => {
+    for (const bad of [2 ** 53, 1e300, Infinity, -1, 1.5, Number.NaN]) {
+      const ids = createIdState();
+      ids.counters.x = bad;
+      expect(() => nextId(ids, 'x')).toThrow();
+      expect(ids.counters.x).toBe(bad);
+    }
+  });
+
+  it('advanceCounterPast saturates on suffixes beyond the safe-integer range', () => {
+    for (const suffix of ['9007199254740992', '9007199254740993', '9'.repeat(400)]) {
+      const ids = createIdState();
+      advanceCounterPast(ids, 'restaurant', [`restaurant_${suffix}`]);
+      expect(ids.counters.restaurant).toBe(MAX);
+      expect(() => nextId(ids, 'restaurant')).toThrow(IdExhaustedError);
+    }
+    const ids = createIdState();
+    ids.counters.staff = 2 ** 60;
+    advanceCounterPast(ids, 'staff', []);
+    expect(ids.counters.staff).toBe(MAX);
+  });
+
+  it('unlock fails closed when an existing restaurant id is past the safe-integer limit', () => {
+    const sim = loadQualified((s) => {
+      renameActive(s, 'restaurant_9007199254740992');
+      delete s.ids.counters.restaurant;
+    });
+    expectUnlockFailsClosed(sim);
+    expect(Object.keys(sim.empire.restaurants)).toEqual(['restaurant_9007199254740992']);
+  });
+
+  it('unlock fails closed when the restaurant counter is at the safe-integer limit', () => {
+    const sim = loadQualified((s) => { s.ids.counters.restaurant = MAX; });
+    expectUnlockFailsClosed(sim);
+  });
+
+  it('unlock fails closed when the staff counter is at the safe-integer limit', () => {
+    const sim = loadQualified((s) => { s.ids.counters.staff = MAX; });
+    expectUnlockFailsClosed(sim);
+  });
+
+  it('unlock fails closed when only one or two staff ids remain', () => {
+    for (const left of [1, 2]) {
+      const sim = loadQualified((s) => { s.ids.counters.staff = MAX - left; });
+      expectUnlockFailsClosed(sim);
+    }
+  });
+
+  it('unlock still succeeds when exactly three staff ids remain', () => {
+    const sim = loadQualified((s) => { s.ids.counters.staff = MAX - 3; });
+    const res = sim.dispatch({ type: 'unlock_restaurant' });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !res.restaurantId) throw new Error('unlock failed');
+    expect(Object.keys(sim.empire.restaurants[res.restaurantId]!.parkedStaff!)).toHaveLength(3);
+    expect(() => GameSim.newGame({ seed: 3 }).load(sim.serialize())).not.toThrow();
+  });
+
+  function summarySave() {
+    const sim = GameSim.newGame({ seed: 1 });
+    expect(sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(10) }).ok).toBe(true);
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    stepUntil(sim, () => sim.phase === 'summary', 40_000);
+    return sim.serialize();
+  }
+
+  it('rejects an array-valued ledger cost record', () => {
+    const saved = summarySave();
+    (saved.ledger as { costs: unknown }).costs = [];
+    expect(() => GameSim.newGame({ seed: 2 }).load(saved)).toThrow(/ledger/);
+  });
+
+  it('rejects an array-valued summary cost record', () => {
+    const saved = summarySave();
+    (saved.lastSummary as { costs: unknown }).costs = [];
+    expect(() => GameSim.newGame({ seed: 2 }).load(saved)).toThrow(/lastSummary/);
   });
 });

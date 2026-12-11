@@ -92,10 +92,15 @@ export function buildStarterRestaurant(opts: { ids?: IdState; id?: EntityId; nam
   const staff: EntityMap<StaffMember> = {};
   for (const { role, tile } of STARTER_STAFF) {
     const staffId = nextId(ids, 'staff');
+    if (hasOwnStaff(staff, staffId)) throw new Error(`buildStarterRestaurant: duplicate staff id ${staffId}`);
     if (!reserveActorTile(grid, tile, staffId)) throw new Error(`buildStarterRestaurant: cannot place ${role} at ${tile.x},${tile.y}`);
     staff[staffId] = { id: staffId, role, tile: { ...tile } };
   }
   return { ...r, staff };
+}
+
+function hasOwnStaff(staff: EntityMap<StaffMember>, id: EntityId): boolean {
+  return Object.prototype.hasOwnProperty.call(staff, id);
 }
 
 /** Separates the trio (for the sim) from the restaurant record (for the empire). */

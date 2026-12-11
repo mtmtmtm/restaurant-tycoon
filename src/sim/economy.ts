@@ -176,10 +176,11 @@ export type LoadableDaySummary = Omit<DaySummary, 'costs'> & { costs: LoadableCo
 /**
  * Fills every `COST_CATEGORIES` key missing from `costs` with 0 (categories
  * added after a save was written, such as `expansion`). Present values are
- * left alone for the caller to validate. No-op on a non-object.
+ * left alone for the caller to validate. No-op on a non-object or an array
+ * (an array would drop the filled keys when serialized).
  */
 export function normalizeCosts(costs: unknown): void {
-  if (typeof costs !== 'object' || costs === null) return;
+  if (!isPlainRecord(costs)) return;
   const record = costs as Partial<Record<CostCategory, unknown>>;
   for (const c of COST_CATEGORIES) if (record[c] === undefined) record[c] = 0;
 }
@@ -190,9 +191,14 @@ export function normalizeLedgerCosts(v: unknown): void {
   normalizeCosts((v as { costs?: unknown }).costs);
 }
 
-/** Whether `costs` holds a finite, non-negative amount for every category. */
+/** A non-null, non-array object: the only shape a JSON cost record keeps its keys in. */
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Whether `costs` (a plain object, not an array) holds a finite, non-negative amount for every category. */
 export function isValidCosts(costs: unknown): costs is Record<CostCategory, number> {
-  if (typeof costs !== 'object' || costs === null) return false;
+  if (!isPlainRecord(costs)) return false;
   const record = costs as Partial<Record<CostCategory, unknown>>;
   return COST_CATEGORIES.every((c) => isAmount(record[c] as number));
 }
