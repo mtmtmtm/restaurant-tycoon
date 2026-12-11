@@ -1,11 +1,11 @@
 import {
-  CanvasTexture, Group, MathUtils, Mesh, MeshBasicMaterial, NearestFilter,
+  CanvasTexture, Group, Mesh, MeshBasicMaterial, NearestFilter,
   PlaneGeometry, Sprite, SpriteMaterial, SRGBColorSpace, type OrthographicCamera,
 } from 'three';
 import { BALANCE } from '../config/balance';
 import type { RoleId } from '../config/recipes';
 import type { RestaurantState } from '../empire/types';
-import { walkProgress } from '../sim/agents';
+import { staffRenderPosition } from '../sim/agents';
 import type { SimSnapshot } from '../sim/snapshot';
 import { SEA_GLASS, SERVICE_UNIFORM } from './palette';
 import type { RestaurantScene } from './sceneObjects';
@@ -114,17 +114,9 @@ export class Billboards {
     this.barCount = 0;
     if (site?.grid) {
       for (const member of Object.values(snapshot.staff)) {
-        if (!member.tile) continue;
-        const { x, y } = member.tile;
-        // Mid-stride toward the next path tile at the role's walk speed; a blocked step holds still.
-        const next = member.travel?.blockedTicks === 0 ? member.travel.path[0] : undefined;
-        const t = next ? walkProgress(member, alpha) : 0;
-        this.person(
-          member.role,
-          MathUtils.lerp(x, next?.x ?? x, t) + 0.5, 0.02,
-          MathUtils.lerp(y, next?.y ?? y, t) + 0.5,
-          1.31,
-        );
+        const at = staffRenderPosition(member, alpha);
+        if (!at) continue;
+        this.person(member.role, at.x + 0.5, 0.02, at.y + 0.5, 1.31);
       }
 
       const positionsInQueue = new Map(snapshot.service.queue.map((id, i) => [id, i]));

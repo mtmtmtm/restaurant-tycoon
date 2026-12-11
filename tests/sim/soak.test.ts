@@ -19,8 +19,9 @@ const CHECK_EVERY_TICKS = 10;
 
 function prepBot(sim: GameSim): void {
   const r = activeRestaurant(sim);
-  // Results are ignored on purpose: below the debt floor spending fails closed.
-  sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(OPEN_SECONDS) });
+  // The schedule must take, or the day stalls with no cause reported.
+  expect(sim.dispatch({ type: 'set_schedule', openTick: 0, closeTick: secondsToTicks(OPEN_SECONDS) })).toEqual({ ok: true });
+  // Spending results are ignored on purpose: below the debt floor it fails closed.
   const missing = RESTOCK_TO - r.inventory.ingredients;
   if (missing > 0) sim.dispatch({ type: 'buy_ingredients', portions: missing });
   for (const station of Object.values(r.stations)) {

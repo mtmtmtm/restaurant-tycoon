@@ -139,6 +139,23 @@ export function walkProgress(member: Pick<StaffMember, 'role' | 'travel'>, alpha
   return Math.min(1, Math.max(0, credit / BALANCE.tickHz));
 }
 
+/**
+ * Where to draw a staff member, in tile units (tile corner origin), `alpha`
+ * ticks after the snapshot: mid-stride toward the next path tile. A blocked
+ * step keeps its full stride credit, so the sprite holds at the blocked edge
+ * instead of snapping back to its tile centre, and steps on from there.
+ */
+export function staffRenderPosition(
+  member: Pick<StaffMember, 'role' | 'tile' | 'travel'>, alpha = 0,
+): { x: number; y: number } | undefined {
+  if (!member.tile) return undefined;
+  const { x, y } = member.tile;
+  const next = member.travel?.path[0];
+  if (!next) return { x, y };
+  const t = walkProgress(member, alpha);
+  return { x: x + (next.x - x) * t, y: y + (next.y - y) * t };
+}
+
 function isValidPath(from: Tile, path: unknown[], destination: Tile): boolean {
   for (const step of path) {
     if (!isTile(step) || Math.abs(step.x - from.x) + Math.abs(step.y - from.y) !== 1) return false;
@@ -247,7 +264,7 @@ export function staffAtDestination(sim: ServiceHost, task: Task): boolean {
  * Walks each assigned staff member toward their task at their role's
  * `walkSpeed` (tiles per second at 1×) and returns claims the caller must
  * release. A step lands once `stepCredit` reaches `tickHz`; a blocked step
- * keeps its full credit and retries every tick.
+ * keeps its full credit and retries every tick (renderers hold at the edge).
  */
 export function runStaffMovement(sim: ServiceHost): Task[] {
   const grid = activeRestaurant(sim).grid;
@@ -302,9 +319,11 @@ function advanceTravel(
   const next = travel.path[0];
   if (next && occupyTile(grid, staff, next)) {
     travel.path.shift();
-    travel.blockedTicks = 0;
     // Carry the remainder so speeds that do not divide tickHz keep their pace.
-    travel.stepCredit = credit - BALANCE.tickHz;
+    // After a block the stride was held at the edge, so start the next one
+    // from zero rather than lurch ahead by the tick spent waiting.
+    travel.stepCredit = travel.blockedTicks > 0 ? 0 : credit - BALANCE.tickHz;
+    travel.blockedTicks = 0;
     return;
   }
   // Blocked: hold a full stride and retry every tick.

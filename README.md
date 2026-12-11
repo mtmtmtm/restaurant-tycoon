@@ -6,7 +6,7 @@ React HUD and an imperative Three.js renderer consume snapshots.
 
 ## Requirements
 
-- **Node.js 20+** (LTS recommended). The locked toolchain uses Vite 8 / Vitest 4 / TypeScript 7.
+- **Node.js `^20.19.0 || >=22.12.0`** (the range Vite 8 in the lockfile requires; current LTS recommended). The locked toolchain uses Vite 8 / Vitest 4 / TypeScript 7.
 
 ## Scripts
 
@@ -192,7 +192,7 @@ and long-lived caching for the hashed files in `/assets`):
 1. Push the repo to GitHub and import it in Vercel, or run `vercel` from the
    repo root with the Vercel CLI. Vercel detects the settings from
    `vercel.json`.
-2. Use Node.js 20 or later in the project settings.
+2. Use a Node.js version matching `^20.19.0 || >=22.12.0` in the project settings (22.x or newer recommended).
 3. Deploy. `vercel --prod` promotes from the CLI.
 
 Any other static host works: upload `dist/` and serve `index.html` at `/`.
