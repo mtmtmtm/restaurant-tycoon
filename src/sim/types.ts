@@ -4,6 +4,7 @@
 
 import type { EmpireState } from '../empire/types';
 import type { IdState } from './ids';
+import type { TaskBoardState } from './tasks';
 
 export type SimPhase = 'prep' | 'service' | 'closing' | 'summary';
 
@@ -29,6 +30,8 @@ export interface SimStateJSON {
   rngState: number;
   ids: IdState;
   empire: EmpireState;
+  /** Tasks and their resource leases (in-flight sim state). */
+  board: TaskBoardState;
 }
 
 export interface NewGameOptions {

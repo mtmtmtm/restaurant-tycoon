@@ -9,6 +9,7 @@ import { BALANCE } from '../config/balance';
 import type { CommandResult, SimCommand } from './commands';
 import { createIdState, nextId } from './ids';
 import { createRng, type Rng } from './rng';
+import { createTaskBoard, type TaskBoardState } from './tasks';
 import { buildSnapshot, cloneJSON, type SimSnapshot } from './snapshot';
 import { SIM_STATE_VERSION, type NewGameOptions, type SimStateJSON } from './types';
 
@@ -41,7 +42,16 @@ export class GameSim {
         restaurants: { [restaurantId]: { id: restaurantId, name: 'Restaurant 1' } },
         activeRestaurantId: restaurantId,
       },
+      board: createTaskBoard(),
     });
+  }
+
+  /**
+   * Live task board, for sim-internal systems (`tryClaimTask(sim, ...)`).
+   * UI must read `getSnapshot()` instead; this is not a detached copy.
+   */
+  get board(): TaskBoardState {
+    return this.state.board;
   }
 
   step(nTicks = 1): void {
