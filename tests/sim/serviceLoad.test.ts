@@ -5,6 +5,7 @@ import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { holderOf, leaseKey } from '../../src/sim/leases';
 import { cancelForPartyLeave, spawnParty } from '../../src/sim/parties';
 import { createRng } from '../../src/sim/rng';
+import { createTask, tryClaimTask } from '../../src/sim/tasks';
 import { activeRestaurant, assertServiceInvariants, createServiceState, startingInventory } from '../../src/sim/service';
 import type { LoadableSimState, SimStateJSON } from '../../src/sim/types';
 import { liveOrOpenTasks, serviceSim, stepUntil } from './serviceFixture';
@@ -127,6 +128,94 @@ describe('GameSim.load: service state must match board and restaurant', () => {
         sim.step();
       }
     }
+  });
+});
+
+describe('GameSim.load: service task kind is not proof of service ownership', () => {
+  /** An idle game whose board holds bare (role-less) tasks named like service work. */
+  function bareServiceNamedTasks(): SimStateJSON {
+    const sim = GameSim.newGame({ seed: 4 });
+    createTask(sim, { kind: 'cook_order', createdTick: 0 });
+    createTask(sim, { kind: 'wash_dishes', createdTick: 0, priority: 2 });
+    return sim.serialize();
+  }
+
+  it('loads a legacy save (no service) with a pending bare cook_order task', () => {
+    const saved: LoadableSimState = bareServiceNamedTasks();
+    delete saved.service;
+    const sim = busyTarget();
+    sim.load(saved);
+    expect(sim.service).toEqual(createServiceState());
+    expect(Object.values(sim.board.tasks).map((t) => [t.kind, t.state])).toEqual([
+      ['cook_order', 'open'],
+      ['wash_dishes', 'open'],
+    ]);
+    sim.step(50);
+    assertLeaseInvariants(sim);
+    assertServiceInvariants(sim);
+    // The bare tasks are left alone, and service still works around them.
+    expect(Object.values(sim.board.tasks).every((t) => t.state === 'open')).toBe(true);
+  });
+
+  it('loads such a task in a legacy {id, name} restaurant save and in a current save', () => {
+    const base = bareServiceNamedTasks();
+    const rid = base.empire.activeRestaurantId;
+    const legacy: LoadableSimState = {
+      ...base,
+      empire: { ...base.empire, restaurants: { [rid]: { id: rid, name: 'Old Place' } } },
+    };
+    delete legacy.service;
+    delete legacy.staff;
+    GameSim.newGame({ seed: 1 }).load(legacy);
+    const current = GameSim.newGame({ seed: 1 });
+    current.load(base);
+    expect(current.serialize()).toEqual(base);
+  });
+
+  it('loads a claimed bare cook_order task that holds only a station slot', () => {
+    const { sim, stations } = serviceSim();
+    const id = createTask(sim, { kind: 'cook_order', createdTick: 0 });
+    expect(tryClaimTask(sim, id, Object.keys(sim.staff)[0]!, [leaseKey.stationSlot(stations.cooker, 0)])).toBe(true);
+    const saved: LoadableSimState = sim.serialize();
+    delete saved.service;
+    GameSim.newGame({ seed: 1 }).load(saved);
+  });
+
+  it('still rejects a service-named task without a record when service owns it', () => {
+    // Requires a pass slot: only service work leases pass, seat, order or plate keys.
+    const { sim, stations } = serviceSim();
+    createTask(sim, { kind: 'cook_order', createdTick: 0, role: 'chef', requiredLeaseKeys: [leaseKey.passSlot(stations.pass, 0)] });
+    expectRejected(sim.serialize(), /no service work record/);
+
+    // Stripped after the party paid, while the table clear / dish wash is pending.
+    const { sim: drained } = serviceSim();
+    spawnParty(drained, { size: 1 });
+    stepUntil(
+      drained,
+      () =>
+        drained.service.parties.party_1?.status === 'paid' &&
+        liveOrOpenTasks(drained).some((t) => /:(clear_table|wash_dishes):/.test(t)),
+    );
+    const stripped: LoadableSimState = drained.serialize();
+    delete stripped.service;
+    expectRejected(stripped, /no service work record/);
+  });
+});
+
+describe('GameSim.load: orders must stay listed by their party', () => {
+  it('rejects a mid-cook save whose party orderIds was cleared, keeping the current sim', () => {
+    const s = midCookSave();
+    const party = Object.values(s.service.parties)[0]!;
+    expect(party.orderIds.length).toBe(1);
+    party.orderIds = [];
+    expectRejected(s, /not listed by its party/);
+  });
+
+  it('rejects a party that lists the same order twice', () => {
+    const s = midCookSave();
+    const party = Object.values(s.service.parties)[0]!;
+    party.orderIds = [party.orderIds[0]!, party.orderIds[0]!];
+    expectRejected(s, /party party_1 is invalid/);
   });
 });
 

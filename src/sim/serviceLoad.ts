@@ -48,6 +48,8 @@ const PARTY_STATUSES: ReadonlySet<string> = new Set<PartyStatus>([
 ]);
 /** Statuses in which the party holds its seats through a live occupy task. */
 const SEATED: ReadonlySet<PartyStatus> = new Set<PartyStatus>(['seating', 'ordering', 'waiting_food', 'eating']);
+/** Lease kinds only service work takes (station slots are shared with bare tasks). */
+const SERVICE_LEASE_KINDS: ReadonlySet<string> = new Set(['seat', 'pass', 'order', 'plate']);
 const ORDER_STATUSES: ReadonlySet<string> = new Set(['ordered', 'preparing', 'ready', 'served', 'cancelled']);
 
 /**
@@ -90,10 +92,12 @@ export function normalizeRestaurant(id: string, r: unknown): RestaurantState {
 
 /**
  * Cross-checks the candidate service state against its board and active
- * restaurant: every pending service task has its work record and the record
- * points back at it; seated parties hold a live occupy task and their table;
- * reserved stock matches the orders; pass contents match ready orders. Work
- * records of already finished tasks are tolerated (the next tick drops them).
+ * restaurant: every pending service-owned task has its work record and the
+ * record points back at it; every order is listed by its party; seated
+ * parties hold a live occupy task and their table; reserved stock matches the
+ * orders; pass contents match ready orders. Work records of already finished
+ * tasks are tolerated (the next tick drops them). A bare board task that only
+ * shares a service kind name is left alone when nothing ties it to service.
  */
 export function assertLoadableService(candidate: {
   service: ServiceState;
@@ -124,7 +128,8 @@ export function assertLoadableService(candidate: {
       !isIdOrNull(raw.occupyTaskId) ||
       !isIdOrNull(raw.taskId) ||
       !Array.isArray(raw.orderIds) ||
-      !raw.orderIds.every((o) => typeof o === 'string' && hasOwn(service.orders, o) && service.orders[o]!.partyId === p.id)
+      !raw.orderIds.every((o) => typeof o === 'string' && hasOwn(service.orders, o) && service.orders[o]!.partyId === p.id) ||
+      new Set(raw.orderIds).size !== raw.orderIds.length
     ) {
       fail(`service party ${p.id} is invalid`);
     }
@@ -164,6 +169,9 @@ export function assertLoadableService(candidate: {
     ) {
       fail(`service order ${o.id} is invalid`);
     }
+    // `orderIds` is append-only, so every order is listed by its party; one
+    // that is not is out of reach of the party's cancellation cascade.
+    if (!service.parties[o.partyId]!.orderIds.includes(o.id)) fail(`service order ${o.id} is not listed by its party ${o.partyId}`);
     refFail(o.taskId, `order ${o.id}`);
     reserved += o.reservedIngredients;
     if (o.status === 'ready') {
@@ -228,9 +236,30 @@ export function assertLoadableService(candidate: {
   }
 
   // Every pending service task on the board is reachable from service state.
+  // A task's kind alone does not make it a service task: an earlier save may
+  // hold a bare board task that happens to be named `cook_order`. A pending
+  // task of a service kind with no work record is rejected only when there is
+  // evidence that service owns it (see `serviceOwns`).
+  const referenced = new Set<TaskId>();
+  for (const p of Object.values(service.parties)) if (p.taskId !== null) referenced.add(p.taskId);
+  for (const o of Object.values(service.orders)) if (o.taskId !== null) referenced.add(o.taskId);
+  for (const t of Object.values(tables)) if (t.clearTaskId !== null) referenced.add(t.clearTaskId);
+  if (service.washTaskId !== null) referenced.add(service.washTaskId);
+  const serviceActive =
+    Object.keys(service.work).length > 0 ||
+    Object.keys(service.passContents).length > 0 ||
+    Object.values(service.parties).some((p) => p.status !== 'paid' && p.status !== 'left') ||
+    Object.values(service.orders).some((o) => o.status !== 'served' && o.status !== 'cancelled') ||
+    inventory.reservedIngredients > 0 ||
+    inventory.dirtyPlates > 0 ||
+    Object.values(tables).some((t) => t.partyId !== null || t.dirty || t.plates > 0 || t.clearTaskId !== null);
+  const serviceOwns = (t: Task): boolean =>
+    serviceActive ||
+    referenced.has(t.id) ||
+    [...t.leaseKeys, ...(t.requiredLeaseKeys ?? [])].some((k) => SERVICE_LEASE_KINDS.has(k.slice(0, k.indexOf(':'))));
   for (const t of Object.values(board.tasks)) {
     if (t.state !== 'open' && !isLive(t.state)) continue;
-    if (WORK_KINDS.has(t.kind) && !hasOwn(service.work, t.id)) {
+    if (WORK_KINDS.has(t.kind) && !hasOwn(service.work, t.id) && serviceOwns(t)) {
       fail(`pending ${t.kind} task ${t.id} has no service work record`);
     }
     if (t.kind === 'occupy_table') {

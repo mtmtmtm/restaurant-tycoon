@@ -60,8 +60,9 @@ export type LoadableEmpireState = Omit<EmpireState, 'restaurants'> & {
  * shape missing `board`, `staff` and/or `service`, whose restaurants may lack
  * `inventory` (starting stock), `tables` or `stations` (empty). A missing
  * `service` loads empty only when the save has no in-flight service work
- * (no pending service tasks, seated tables or reserved stock); otherwise the
- * load is rejected.
+ * (no seated or dirty tables, reserved stock, dirty plates, or pending tasks
+ * holding service leases); otherwise the load is rejected. Bare board tasks
+ * merely named like service work (e.g. `cook_order`) still load.
  */
 export type LoadableSimState = Omit<SimStateJSON, 'board' | 'staff' | 'service' | 'empire'> & {
   empire: LoadableEmpireState;
