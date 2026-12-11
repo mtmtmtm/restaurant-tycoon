@@ -40,11 +40,13 @@ until you choose New game, which replaces it. New game also starts the autosave.
 
 **Service.** Pause, or run at 1×, 2×, or 4× (Space, and the 1 / 2 / 3 keys,
 when you are not typing in a field). Close doors ends arrivals early; guests
-already inside still finish. Tap a tile, a guest, or a staff member to inspect
-them. The inspector lists patience, blocked orders, broken or worn equipment,
+already inside still finish. Tap a tile to inspect what is on it. A seated
+party's table shows the party size and status. Guest details — patience,
+satisfaction, and orders — are in the Guests list. Tapping the entrance does
+not select a queued party. The inspector also lists broken or worn equipment,
 full tiles, and jobs that have no path or are stuck. Choose a person and a job,
-then Reassign. Set priority when you want a job to run ahead of the others
-(higher first).
+then Reassign. A job names someone only while they are walking to it. Set
+priority when you want a job to run ahead of the others (higher first).
 
 **Summary.** The day report shows guests, revenue, wages, and any other costs.
 A second-location purchase is labeled on its own line. Next day returns to prep.

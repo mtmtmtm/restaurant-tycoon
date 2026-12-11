@@ -6,7 +6,10 @@ import type { Tile } from '../sim/types';
 import { Billboards } from './billboards';
 import { IsoCamera, type IsoView } from './isoCamera';
 import { SEA_GLASS } from './palette';
+import { advancePointerDrag, createPointerDrag, type PointerDrag } from './pointerGesture';
 import { RestaurantScene } from './sceneObjects';
+
+export { POINTER_GESTURE_PX } from './pointerGesture';
 
 const FLOOR = new Plane(new Vector3(0, 1, 0), 0);
 
@@ -25,6 +28,7 @@ export class GameRenderer {
   private readonly ndc = new Vector2();
   private readonly hit = new Vector3();
   private readonly pointers = new Map<number, Vector2>();
+  private readonly drags = new Map<number, PointerDrag>();
   private surface: Surface | undefined;
   private gridSize: { width: number; height: number } | undefined;
 
@@ -108,6 +112,7 @@ export class GameRenderer {
     this.surface = undefined;
     this.gridSize = undefined;
     this.pointers.clear();
+    this.drags.clear();
     surface.events.abort();
     surface.resize.disconnect();
     surface.layout.dispose();
@@ -126,13 +131,15 @@ export class GameRenderer {
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || this.pointers.size >= 2) return;
       this.pointers.set(event.pointerId, new Vector2(event.clientX, event.clientY));
+      this.drags.set(event.pointerId, createPointerDrag(event.clientX, event.clientY));
       canvas.setPointerCapture(event.pointerId);
       canvas.style.cursor = 'grabbing';
     }, { signal });
 
     canvas.addEventListener('pointermove', (event) => {
       const point = this.pointers.get(event.pointerId);
-      if (!point) return;
+      const drag = this.drags.get(event.pointerId);
+      if (!point || !drag) return;
       const dx = event.clientX - point.x;
       const dy = event.clientY - point.y;
       let other: Vector2 | undefined;
@@ -140,18 +147,23 @@ export class GameRenderer {
         if (id !== event.pointerId) other = center;
       }
       const previousDistance = other ? point.distanceTo(other) : 0;
+      const step = advancePointerDrag(drag, event.clientX, event.clientY);
+      this.drags.set(event.pointerId, step.drag);
       point.set(event.clientX, event.clientY);
       if (other) {
         const factor = previousDistance > 1 ? point.distanceTo(other) / previousDistance : 1;
         this.iso.drag(dx / 2, dy / 2, factor);
-      } else {
-        this.iso.drag(dx, dy);
+        this.draw();
+        return;
       }
+      if (step.dx === 0 && step.dy === 0) return;
+      this.iso.drag(step.dx, step.dy);
       this.draw();
     }, { signal });
 
     const endPointer = (event: PointerEvent) => {
       this.pointers.delete(event.pointerId);
+      this.drags.delete(event.pointerId);
       if (!this.pointers.size) canvas.style.cursor = 'grab';
     };
     canvas.addEventListener('pointerup', endPointer, { signal });

@@ -9,12 +9,15 @@ import {
   formatSimClock,
   summaryCostRows,
 } from '../../src/ui/feedback';
+import { POINTER_GESTURE_PX as rendererGesturePx } from '../../src/render/GameRenderer';
+import { POINTER_GESTURE_PX, advancePointerDrag, createPointerDrag } from '../../src/render/pointerGesture';
 import {
   activeSite,
   fairnessAlerts,
   inspectTile,
   listServiceTasks,
   resolveFloorTap,
+  staffChoice,
 } from '../../src/ui/floorModel';
 import { advanceSimClock, clampSpeed, type SimClock } from '../../src/ui/simClock';
 import { createTapTracker } from '../../src/ui/tapTracker';
@@ -188,6 +191,99 @@ describe('fairness and jobs from a snapshot', () => {
     expect(listServiceTasks(patched)).toEqual([
       expect.objectContaining({ taskId: 'task_1', role: 'chef', warning: 'stuck', label: 'Cook · order_1' }),
     ]);
+  });
+});
+
+describe('inspect panel, staff pick, and gesture threshold', () => {
+  it('does not place, move, rotate, or remove while the inspect panel is showing', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    const plant = Object.values(activeSite(snap)!.objects).find((obj) => obj.kind === 'decor');
+    expect(plant).toBeDefined();
+    const base = {
+      placeKind: 'decor' as const,
+      placeRotation: 0 as const,
+      pendingMoveId: null,
+    };
+    for (const tool of ['place', 'rotate', 'remove'] as const) {
+      const outcome = resolveFloorTap(snap, plant!.origin, { ...base, tool }, 'inspect');
+      expect(outcome.command).toBeNull();
+    }
+    const moving = resolveFloorTap(
+      snap,
+      { x: 2, y: 6 },
+      { ...base, tool: 'move', pendingMoveId: plant!.id },
+      'inspect',
+    );
+    expect(moving.command).toBeNull();
+    expect(resolveFloorTap(snap, plant!.origin, { ...base, tool: 'remove' }, 'inspect').selection?.objectId).toBe(plant!.id);
+    expect(resolveFloorTap(snap, plant!.origin, { ...base, tool: 'remove' }, 'prepare').command).toEqual({
+      type: 'remove_object',
+      objectId: plant!.id,
+    });
+  });
+
+  it('keeps the second staff member on a shared tile and reassigns that id', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    const members = Object.values(snap.staff);
+    expect(members.length).toBeGreaterThanOrEqual(2);
+    const tile = { x: 4, y: 4 };
+    const firstMember = members[0]!;
+    const secondMember = members[1]!;
+    const patched: SimSnapshot = {
+      ...snap,
+      staff: {
+        ...snap.staff,
+        [firstMember.id]: { ...firstMember, tile },
+        [secondMember.id]: { ...secondMember, tile },
+      },
+    };
+    const inspection = inspectTile(patched, tile);
+    expect(inspection.staffIds).toHaveLength(2);
+    const second = inspection.staffIds[1];
+    expect(second).toBeDefined();
+    const picked = staffChoice({ ...inspection, explicitStaffId: second });
+    expect(picked).toBe(second);
+    expect(picked).not.toBe(inspection.staffIds[0]);
+    expect({ type: 'reassign_staff' as const, staffId: picked!, taskId: 'task_1' }.staffId).toBe(second);
+    expect(staffChoice(inspection)).toBe(inspection.staffIds[0]);
+  });
+
+  it('does not remove after a pan past the shared threshold, and a shorter move still taps', () => {
+    expect(rendererGesturePx).toBe(POINTER_GESTURE_PX);
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    const plant = Object.values(activeSite(snap)!.objects).find((obj) => obj.kind === 'decor');
+    expect(plant).toBeDefined();
+    const removeState = {
+      tool: 'remove' as const,
+      placeKind: 'decor' as const,
+      placeRotation: 0 as const,
+      pendingMoveId: null,
+    };
+
+    const held = advancePointerDrag(createPointerDrag(0, 0), POINTER_GESTURE_PX, 0);
+    expect(held.drag.panning).toBe(false);
+    expect(held.dx).toBe(0);
+    expect(held.dy).toBe(0);
+    const panned = advancePointerDrag(held.drag, POINTER_GESTURE_PX + 1, 0);
+    expect(panned.drag.panning).toBe(true);
+    expect(panned.dx).toBe(1);
+
+    const panTracker = createTapTracker();
+    panTracker.pointerDown(1, 0, 0);
+    panTracker.pointerMove(1, POINTER_GESTURE_PX + 1, 0);
+    const panRelease = panTracker.pointerUp(1, POINTER_GESTURE_PX + 1, 0);
+    expect(panRelease).toBeNull();
+    const panCommand = panRelease ? resolveFloorTap(snap, plant!.origin, removeState).command : null;
+    expect(panCommand).toBeNull();
+
+    const tapTracker = createTapTracker();
+    tapTracker.pointerDown(1, 0, 0);
+    tapTracker.pointerMove(1, POINTER_GESTURE_PX, 0);
+    expect(tapTracker.pointerUp(1, POINTER_GESTURE_PX, 0)).toEqual({ x: POINTER_GESTURE_PX, y: 0 });
+    expect(resolveFloorTap(snap, plant!.origin, removeState).command).toEqual({
+      type: 'remove_object',
+      objectId: plant!.id,
+    });
   });
 });
 

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { commandMessages, cashStatus, clockLabel, formatCash, phaseLabel } from './feedback';
 import { activeSite } from './floorModel';
 import type { FloorTools } from './hooks/useFloorTools';
@@ -10,7 +9,7 @@ import { ServiceControls } from './ServiceControls';
 
 export function Hud({ bridge, tools }: { bridge: SimBridge; tools: FloorTools }) {
   const snapshot = bridge.snapshot;
-  const [tab, setTab] = useState<'build' | 'people'>('build');
+  const tab = tools.panel === 'inspect' ? 'people' : 'build';
   if (!snapshot) return null;
 
   const site = activeSite(snapshot);
@@ -60,10 +59,10 @@ export function Hud({ bridge, tools }: { bridge: SimBridge; tools: FloorTools })
       <div className="bottom-stack">
         {showBuild && (
           <div className="tabbar" role="tablist" aria-label="Panels">
-            <button type="button" role="tab" className="btn" aria-selected={tab === 'build'} onClick={() => setTab('build')}>
+            <button type="button" role="tab" className="btn" aria-selected={tab === 'build'} onClick={() => tools.setPanel('prepare')}>
               Prepare
             </button>
-            <button type="button" role="tab" className="btn" aria-selected={tab === 'people'} onClick={() => setTab('people')}>
+            <button type="button" role="tab" className="btn" aria-selected={tab === 'people'} onClick={() => tools.setPanel('inspect')}>
               Inspect
             </button>
           </div>

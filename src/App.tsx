@@ -8,7 +8,7 @@ import { createTapTracker } from './ui/tapTracker';
 export function App() {
   const host = useRef<HTMLDivElement>(null);
   const bridge = useSimBridge(host);
-  const tools = useFloorTools(bridge.dispatch);
+  const tools = useFloorTools(bridge.dispatch, bridge.snapshot?.empire.activeRestaurantId ?? null);
   const taps = useRef(createTapTracker());
 
   return (

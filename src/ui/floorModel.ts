@@ -23,12 +23,16 @@ export interface FloorToolState {
   pendingMoveId: string | null;
 }
 
+export type HudPanel = 'prepare' | 'inspect';
+
 export interface TileInspection {
   tile: Tile;
   objectId?: string;
   staffIds: string[];
   wall: boolean;
   actorCount: number;
+  /** Set when the player picked this person. A floor tap leaves it unset. */
+  explicitStaffId?: string;
 }
 
 export interface TapOutcome {
@@ -132,14 +136,31 @@ export function inspectTile(snapshot: SimSnapshot, tile: Tile): TileInspection {
   };
 }
 
-export function resolveFloorTap(snapshot: SimSnapshot, tile: Tile | null, state: FloorToolState): TapOutcome {
+/**
+ * An explicit staff pick stays selected even when someone else is first on
+ * that tile. A floor tap leaves `explicitStaffId` unset and uses the first id.
+ */
+export function staffChoice(selection: TileInspection | null): string | null {
+  if (!selection) return null;
+  const explicit = selection.explicitStaffId;
+  if (explicit && selection.staffIds.includes(explicit)) return explicit;
+  return selection.staffIds[0] ?? null;
+}
+
+export function resolveFloorTap(
+  snapshot: SimSnapshot,
+  tile: Tile | null,
+  state: FloorToolState,
+  panel: HudPanel = 'prepare',
+): TapOutcome {
   if (tile === null) {
     return { selection: null, command: null, pendingMoveId: null, notice: null };
   }
   const selection = inspectTile(snapshot, tile);
-  const prep = snapshot.phase === 'prep';
+  const prep = snapshot.phase === 'prep' && panel === 'prepare';
+  const tool = panel === 'inspect' ? 'inspect' : state.tool;
 
-  if (prep && state.tool === 'place') {
+  if (prep && tool === 'place') {
     return {
       selection,
       command: { type: 'place_object', kind: state.placeKind, origin: { ...tile }, rotation: state.placeRotation },
@@ -148,7 +169,7 @@ export function resolveFloorTap(snapshot: SimSnapshot, tile: Tile | null, state:
     };
   }
 
-  if (prep && state.tool === 'move') {
+  if (prep && tool === 'move') {
     if (!state.pendingMoveId) {
       if (!selection.objectId) {
         return { selection, command: null, pendingMoveId: null, notice: 'Tap a piece of furniture to move.' };
@@ -168,7 +189,7 @@ export function resolveFloorTap(snapshot: SimSnapshot, tile: Tile | null, state:
     };
   }
 
-  if (prep && state.tool === 'rotate') {
+  if (prep && tool === 'rotate') {
     if (!selection.objectId) {
       return { selection, command: null, pendingMoveId: null, notice: 'Tap furniture to rotate it.' };
     }
@@ -180,7 +201,7 @@ export function resolveFloorTap(snapshot: SimSnapshot, tile: Tile | null, state:
     };
   }
 
-  if (prep && state.tool === 'remove') {
+  if (prep && tool === 'remove') {
     if (!selection.objectId) {
       return { selection, command: null, pendingMoveId: null, notice: 'Tap furniture to remove it.' };
     }
@@ -197,6 +218,7 @@ export function resolveFloorTap(snapshot: SimSnapshot, tile: Tile | null, state:
 
 export function listServiceTasks(snapshot: SimSnapshot): TaskChoice[] {
   const warnings = new Map(snapshot.movementWarnings.map((warning) => [warning.taskId, warning.reason]));
+  // Names only staff still walking. Someone already at the task is not listed.
   const travelers = new Map<string, string>();
   for (const member of Object.values(snapshot.staff)) {
     const taskId = member.travel?.taskId;

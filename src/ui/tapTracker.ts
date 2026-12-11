@@ -1,8 +1,10 @@
 /**
  * Distinguishes a tap (select / place) from a drag (pan) or a pinch (zoom).
- * The renderer applies pan and pinch; this only decides whether the gesture
- * should also hit the floor.
+ * The renderer applies pan and pinch with the same `POINTER_GESTURE_PX`.
+ * Once travel passes that slop, the release is pan-only.
  */
+
+import { POINTER_GESTURE_PX } from '../render/pointerGesture';
 
 interface Point {
   x: number;
@@ -14,7 +16,7 @@ export interface TapPoint {
   y: number;
 }
 
-export function createTapTracker(slopPx = 10) {
+export function createTapTracker(slopPx = POINTER_GESTURE_PX) {
   const downs = new Map<number, Point>();
   let gesturePointers = 0;
   let gestureMoved = false;

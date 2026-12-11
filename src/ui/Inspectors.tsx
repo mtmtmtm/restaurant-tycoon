@@ -12,6 +12,7 @@ import {
   listServiceTasks,
   partyRows,
   roleName,
+  staffChoice,
   staffOnDuty,
   type TaskChoice,
 } from './floorModel';
@@ -43,8 +44,8 @@ export function Inspectors({
   const [openParty, setOpenParty] = useState<string | null>(null);
 
   useEffect(() => {
-    const first = selection?.staffIds[0];
-    if (first) setStaffId(first);
+    const next = staffChoice(selection);
+    if (next) setStaffId(next);
   }, [selection]);
 
   const chosen = tasks.find((task) => task.taskId === taskId) ?? null;
@@ -160,8 +161,8 @@ export function Inspectors({
               className="btn"
               aria-pressed={staffId === member.id}
               onClick={() => {
-                setStaffId(member.id);
-                if (member.tile) tools.inspectAt(snapshot, member.tile);
+                if (member.tile) tools.inspectAt(snapshot, member.tile, member.id);
+                else setStaffId(member.id);
               }}
             >
               {roleName(member.role)} · {member.id}
@@ -175,6 +176,7 @@ export function Inspectors({
       {live && (
         <>
           <h3>Reassign</h3>
+          <p className="hint">A job names its person only while they are walking to it.</p>
           {tasks.length === 0 ? (
             <p className="hint">No open jobs.</p>
           ) : (
