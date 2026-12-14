@@ -70,12 +70,14 @@ export function setGuestTiles(grid: GridState | undefined, party: Party, tiles: 
   party.guestTiles = tiles;
 }
 
-/** Fill the queue in arrival order. Overflow waits off the floor until space opens. */
+/** Fill the entrance line in arrival order. Overflow waits off the floor until space opens. */
 export function placeGuestQueue(site: RestaurantState, service: ServiceState): void {
   const grid = site.grid;
   if (!grid) return;
+  // Only not-yet-claimed parties occupy walkable queue tiles. Seating parties
+  // wait off-grid (render still draws them at the door) so staff can path in.
   const waiting = service.queue.map((id) => service.parties[id]!)
-    .filter((party) => (party.guestTiles?.length ?? 0) < party.size);
+    .filter((party) => party && (party.guestTiles?.length ?? 0) < party.size);
   if (!waiting.length) return;
   const candidates = walkableFrom(grid, entranceTiles(site).slice(0, 1));
   const reservedForService = serviceTiles(site);
@@ -116,8 +118,10 @@ export function restoreGuestOccupancy(site: RestaurantState, service: ServiceSta
   }
   for (const party of legacy) {
     const table = party.tableId === null ? undefined : site.tables[party.tableId];
-    const seated = table?.partyId === party.id;
-    setGuestTiles(grid, party, seated ? planGuestSeats(site, party, table) ?? [] : []);
+    const atTable = table?.partyId === party.id
+      && party.status !== 'queued'
+      && party.status !== 'seating';
+    setGuestTiles(grid, party, atTable ? planGuestSeats(site, party, table) ?? [] : []);
   }
   if (legacy.length) placeGuestQueue(site, service);
 }

@@ -27,7 +27,9 @@ import { BALANCE, secondsToTicks } from '../config/balance';
 import type { StationKind } from '../config/catalog';
 import { DEFAULT_DISH, RECIPES, type RecipeDef, type RoleId } from '../config/recipes';
 import { staffAtDestination } from './agents';
+import { planGuestSeats, setGuestTiles } from './guestOccupancy';
 import { nextId } from './ids';
+import { entranceTiles } from './layout';
 import { hasOwn, leaseKey, parseLeaseKey, type LeaseKey, type TaskId } from './leases';
 import {
   activeRestaurant,
@@ -333,11 +335,13 @@ function planOrder(sim: ServiceHost, order: Order, busy: Set<string>): void {
 function planParty(sim: ServiceHost, party: Party): void {
   if (isPending(sim, party.taskId)) return;
   party.taskId = null;
-  const destination = getTable(sim, party.tableId)?.interactionTile;
+  const table = getTable(sim, party.tableId);
   if (party.status === 'seating') {
-    party.taskId = addWork(sim, 'seat_party', BALANCE.serviceSeconds.seatParty, [], { partyId: party.id }, destination);
+    // Waiter walks to the entrance queue to collect the party, not an empty table.
+    const door = entranceTiles(activeRestaurant(sim))[0] ?? party.guestTiles?.[0] ?? table?.interactionTile;
+    party.taskId = addWork(sim, 'seat_party', BALANCE.serviceSeconds.seatParty, [], { partyId: party.id }, door);
   } else if (party.status === 'ordering') {
-    party.taskId = addWork(sim, 'take_order', BALANCE.serviceSeconds.takeOrder, [], { partyId: party.id }, destination);
+    party.taskId = addWork(sim, 'take_order', BALANCE.serviceSeconds.takeOrder, [], { partyId: party.id }, table?.interactionTile);
   }
 }
 
@@ -404,7 +408,15 @@ function onComplete(sim: ServiceHost, w: WorkItem): void {
   switch (w.kind) {
     case 'seat_party': {
       const party = getParty(sim, w.partyId);
-      if (party?.status === 'seating') party.status = 'ordering';
+      if (party?.status === 'seating') {
+        const site = activeRestaurant(sim);
+        const table = party.tableId ? site.tables[party.tableId] : undefined;
+        if (table) {
+          const seats = planGuestSeats(site, party, table) ?? [];
+          if (seats.length === party.size) setGuestTiles(site.grid, party, seats);
+        }
+        party.status = 'ordering';
+      }
       if (party) party.taskId = null;
       return;
     }

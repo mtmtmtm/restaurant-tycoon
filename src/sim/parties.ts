@@ -91,7 +91,7 @@ export function seatQueuedParties(sim: ServiceHost): void {
       stillQueued.push(partyId);
       continue;
     }
-    const { table, tiles } = seating;
+    const { table } = seating;
     const keys = seatKeys(table, party.size);
     const taskId = createTask(sim, { kind: 'occupy_table', createdTick: sim.tick });
     if (!tryClaimTask(sim, taskId, party.id, keys)) {
@@ -101,7 +101,9 @@ export function seatQueuedParties(sim: ServiceHost): void {
       continue;
     }
     startTask(sim, taskId);
-    setGuestTiles(activeRestaurant(sim).grid, party, tiles ?? []);
+    // Leave the walkable queue so staff can reach the door. Guests stay visually
+    // lined up via render until seat_party finishes, then take their table seats.
+    setGuestTiles(activeRestaurant(sim).grid, party, []);
     table.partyId = party.id;
     party.tableId = table.id;
     party.occupyTaskId = taskId;
