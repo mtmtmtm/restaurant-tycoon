@@ -10,7 +10,7 @@ import { compareIds } from '../sim/service';
 import type { SimSnapshot } from '../sim/snapshot';
 import { repairCostOf } from '../sim/wear';
 import { formatCash, ticksToSeconds } from './feedback';
-import { activeSite, roleName, type FloorTool } from './floorModel';
+import { activeSite, openDayWarnings, roleName, staffCapacity, type FloorTool } from './floorModel';
 import type { FloorTools } from './hooks/useFloorTools';
 
 const TOOLS: readonly { id: FloorTool; label: string }[] = [
@@ -37,6 +37,8 @@ export function PrepPanel({
   const [openSec, setOpenSec] = useState(() => Math.round(ticksToSeconds(snapshot.schedule.openTick, tickHz)));
   const [closeSec, setCloseSec] = useState(() => Math.round(ticksToSeconds(snapshot.schedule.closeTick, tickHz)));
   const [portions, setPortions] = useState(10);
+  /** Warnings the player has already seen and chosen to open past. */
+  const [confirmedWarnings, setConfirmedWarnings] = useState<string | null>(null);
 
   const openTick = secondsToTicks(openSec);
   const closeTick = secondsToTicks(closeSec);
@@ -45,6 +47,10 @@ export function PrepPanel({
   const unlock = canUnlockSecondLocation(snapshot.empire);
   const hireable = (Object.keys(ROLES) as (keyof typeof ROLES)[]).filter((role) => ROLES[role].enabled);
   const restaurants = Object.values(snapshot.empire.restaurants).sort((a, b) => compareIds(a.id, b.id));
+  const warnings = openDayWarnings(snapshot);
+  const warningKey = warnings.join('\n');
+  const confirming = warnings.length > 0 && confirmedWarnings === warningKey;
+  const staffCap = staffCapacity(snapshot);
   const stations = site
     ? Object.values(site.stations).filter((station) => CATALOG[station.kind].repairCost > 0).sort((a, b) => compareIds(a.id, b.id))
     : [];
@@ -104,14 +110,31 @@ export function PrepPanel({
         </p>
       )}
       {tools.tool === 'rotate' && <p className="hint">Tap furniture to turn it a quarter turn.</p>}
-      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it.</p>}
+      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it. Pieces bought this prep refund in full; older ones refund half.</p>}
 
-      <button type="button" className="btn primary open-day" onClick={() => dispatch({ type: 'open_day' })}>
-        Open day · about {snapshot.forecastGuests} guests
+      {warnings.length > 0 && (
+        <ul className="reasons" aria-label="Before opening">
+          {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      )}
+      <button
+        type="button"
+        className="btn primary open-day"
+        onClick={() => {
+          // First click with warnings shows them as a confirm step; the second opens.
+          if (warnings.length > 0 && !confirming) {
+            setConfirmedWarnings(warningKey);
+            return;
+          }
+          setConfirmedWarnings(null);
+          dispatch({ type: 'open_day' });
+        }}
+      >
+        {confirming ? 'Open anyway' : 'Open day'} · about {snapshot.forecastGuests} guests
       </button>
 
       <details>
-        <summary>Staff</summary>
+        <summary>Staff {staffCap.count}/{staffCap.max}</summary>
         <div className="stack">
           <div className="tool-row">
             {hireable.map((role) => (

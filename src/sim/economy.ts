@@ -138,6 +138,20 @@ export function spendFor(host: LedgerHost, amount: number, category: CostCategor
   return true;
 }
 
+/**
+ * Refund for removing a piece that cost `cost`: in full up to `spentToday`
+ * (this prep's furniture spend, so undoing a purchase is free), and
+ * `removeResaleFraction` of any remainder (starter or earlier-day pieces),
+ * rounded down to whole dollars. `undone` is the part that reverses today's
+ * spend (taken off the ledger); `total` is what goes back into cash.
+ */
+export function furnitureRefund(cost: number, spentToday: number): { total: number; undone: number } {
+  if (!isAmount(cost)) return { total: 0, undone: 0 };
+  const undone = Math.min(cost, isAmount(spentToday) ? spentToday : 0);
+  const resale = Math.floor((cost - undone) * BALANCE.removeResaleFraction);
+  return { total: undone + resale, undone };
+}
+
 export interface DaySummary {
   day: number;
   arrivedParties: number;
@@ -146,10 +160,13 @@ export interface DaySummary {
   servedGuests: number;
   /** Guests in parties that left without paying. */
   lostGuests: number;
+  /** Dish sales (sell price per served guest). */
   revenue: number;
+  /** Satisfaction tips on top of `revenue` (0 in summaries from older saves). */
+  tips: number;
   costs: Record<CostCategory, number>;
   totalCosts: number;
-  /** revenue − totalCosts. */
+  /** revenue + tips − totalCosts. */
   profit: number;
   /** Served-guest-weighted mean satisfaction (0–1) of paying parties; null if none paid. */
   avgSatisfaction: number | null;
@@ -170,8 +187,8 @@ export type LoadableCosts = Omit<Record<CostCategory, number>, 'expansion'> & { 
 /** A ledger from an earlier save (see `LoadableCosts`). */
 export type LoadableDayLedger = Omit<DayLedger, 'costs'> & { costs: LoadableCosts };
 
-/** A day summary from an earlier save (see `LoadableCosts`). */
-export type LoadableDaySummary = Omit<DaySummary, 'costs'> & { costs: LoadableCosts };
+/** A day summary from an earlier save (see `LoadableCosts`); `tips` may be missing → 0. */
+export type LoadableDaySummary = Omit<DaySummary, 'costs' | 'tips'> & { costs: LoadableCosts; tips?: number };
 
 /**
  * Fills every `COST_CATEGORIES` key missing from `costs` with 0 (categories

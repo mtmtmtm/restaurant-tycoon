@@ -66,6 +66,21 @@ export const BALANCE = {
    * arrival scores 1; it falls linearly to 0 at `patienceSeconds`.
    */
   satisfactionFullSeconds: 30,
+  /**
+   * pin (P2 polish): satisfaction pays. On a successful pay the party tips
+   * `round(dish revenue × tipFractionAtFullSatisfaction × satisfaction)`, so a
+   * fast table leaves up to 25% on top and a slow one close to nothing.
+   */
+  tipFractionAtFullSatisfaction: 0.25,
+  /**
+   * pin (P2 polish): reputation by satisfaction on a successful pay. Below
+   * `satisfactionRepFloor` the party pays but earns no reputation (served,
+   * not pleased); at or above `satisfactionDelightThreshold` it adds
+   * `repBonusDelighted` once on top of `repOnSuccess` per served guest.
+   */
+  satisfactionRepFloor: 0.25,
+  satisfactionDelightThreshold: 0.9,
+  repBonusDelighted: 1,
 
   // --- Service work timers (sim seconds at 1×; pin until playtest) ----------
   /** Movement is Task 7: until then each job is a fixed timer at its station. */
@@ -91,7 +106,8 @@ export const BALANCE = {
     { level: 3, minReputation: 80, maxReputation: 100 },
   ] as const satisfies readonly LevelBand[],
   levelProgression: [
-    { maxStaff: 3, width: 12, height: 11 },
+    // P2 polish: level 1 allows 4 so the starter trio can hire on day 1.
+    { maxStaff: 4, width: 12, height: 11 },
     { maxStaff: 5, width: 14, height: 12 },
     { maxStaff: 8, width: 16, height: 13 },
   ],
@@ -123,6 +139,12 @@ export const BALANCE = {
    */
   forecastFactorAtRep0: 0.5,
   forecastFactorAtRep100: 1.5,
+  /**
+   * pin (P2 polish): the first party arrives within this many sim seconds of
+   * the doors opening (still inside its slice), so 1× does not open on an
+   * empty room for up to a minute.
+   */
+  firstArrivalMaxSeconds: 8,
   /** pin: longest open window the player may set, in sim seconds. */
   maxOpenWindowSeconds: 900,
   /**
@@ -133,6 +155,15 @@ export const BALANCE = {
   closingMaxSeconds: 180,
   /** pin: most ingredient portions one `buy_ingredients` command may buy. */
   maxIngredientPurchase: 500,
+
+  // --- Furniture resale -----------------------------------------------------
+  /**
+   * pin (P2 polish): removing furniture in prep refunds its catalog cost in
+   * full up to what was spent on furniture since this prep began (undoing a
+   * same-day purchase is free), and `removeResaleFraction` of the rest
+   * (selling starter or earlier-day furniture returns half).
+   */
+  removeResaleFraction: 0.5,
 
   // --- Equipment ------------------------------------------------------------
   /** pin: full condition of a station. 0 = broken (unusable until repaired). */

@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { BALANCE } from '../../src/config/balance';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { holderOf, leaseKey } from '../../src/sim/leases';
-import { spawnParty } from '../../src/sim/parties';
+import { partyPayment, spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants, countPlates, type OrderStatus, type PartyStatus } from '../../src/sim/service';
 import { liveOrOpenTasks, serviceSim, stepUntil } from './serviceFixture';
 
 describe('golden path: party of 2', () => {
-  it('seat → order → cook → serve → eat → pay → clean: cash +24, rep +2, stock restored', () => {
+  it('seat → order → cook → serve → eat → pay → clean: cash +24 + tip, rep +2 + delight, stock restored', () => {
     const { sim, stations, tables } = serviceSim();
     const restaurant = activeRestaurant(sim);
     const partyId = spawnParty(sim, { size: 2 });
@@ -39,8 +39,10 @@ describe('golden path: party of 2', () => {
       },
     );
 
-    expect(sim.empire.cash).toBe(BALANCE.startingCash + 24);
-    expect(sim.empire.sharedReputation).toBe(BALANCE.startingReputation + 2);
+    // A fast single party is (nearly) fully satisfied: ~25% tip and the delight bonus.
+    expect(party().satisfaction!).toBeGreaterThanOrEqual(BALANCE.satisfactionDelightThreshold);
+    expect(sim.empire.cash).toBe(BALANCE.startingCash + 24 + 6);
+    expect(sim.empire.sharedReputation).toBe(BALANCE.startingReputation + 2 + BALANCE.repBonusDelighted);
 
     expect([...orderStatuses]).toEqual(expect.arrayContaining(['ordered', 'preparing', 'ready', 'served']));
     expect(orderStatuses.has('cancelled')).toBe(false);
@@ -121,8 +123,10 @@ describe('golden path: party of 2', () => {
         expect(o.status).toBe('served');
       }
     }
-    expect(sim.empire.cash).toBe(BALANCE.startingCash + 24);
-    expect(sim.empire.sharedReputation).toBe(BALANCE.startingReputation + 2);
+    const pay = [pa, pb].map((p) => partyPayment(p, sim.service.orders));
+    expect(pay.map((p) => p.revenue)).toEqual([12, 12]);
+    expect(sim.empire.cash).toBe(BALANCE.startingCash + 24 + pay[0]!.tip + pay[1]!.tip);
+    expect(sim.empire.sharedReputation).toBe(BALANCE.startingReputation + pay[0]!.rep + pay[1]!.rep);
   });
 
   it('runs the same way after save/load mid-service', () => {

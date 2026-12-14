@@ -6,6 +6,7 @@
 import { BALANCE, secondsToTicks } from '../config/balance';
 import { CATALOG, type ObjectKind } from '../config/catalog';
 import { ROLES, type RoleId } from '../config/recipes';
+import { levelLimits } from '../empire/empire';
 import type { RestaurantState } from '../empire/types';
 import type { CommandRotation, SimCommand } from '../sim/commands';
 import { footprintTilesOf, type PlacedObject } from '../sim/layout';
@@ -73,6 +74,13 @@ export interface FairnessAlert {
 
 const WAITING: ReadonlySet<PartyStatus> = new Set(['queued', 'seating', 'ordering', 'waiting_food']);
 
+/**
+ * A full tile is only a jam once a staff member has been blocked stepping onto
+ * it this long. Guests at a seat plus the waiter serving them fill a tile
+ * (2/2) every visit; that is ordinary service, not an alert.
+ */
+export const JAM_ALERT_SECONDS = 3;
+
 const STATUS_LABEL: Record<PartyStatus, string> = {
   queued: 'Waiting for a table',
   seating: 'Being seated',
@@ -87,7 +95,7 @@ const TASK_ROLE: Record<string, RoleId> = {
   seat_party: 'waiter',
   take_order: 'waiter',
   deliver_order: 'waiter',
-  clear_table: 'waiter',
+  clear_table: 'cleaner',
   prep_order: 'chef',
   cook_order: 'chef',
   wash_dishes: 'cleaner',
@@ -292,10 +300,24 @@ export function fairnessAlerts(snapshot: SimSnapshot): FairnessAlert[] {
     }
     const grid = site.grid;
     if (grid) {
-      for (const [key, actors] of Object.entries(grid.actorsByTile)) {
-        if ((actors?.length ?? 0) >= BALANCE.tileCapacity) {
-          alerts.push({ id: `jam-${key}`, text: `Tile ${key} is full (${actors?.length ?? 0}/${BALANCE.tileCapacity})` });
-        }
+      // Longest wait of any staff member blocked on their next step, per tile.
+      const blockedOn = new Map<string, { ticks: number; role: RoleId }>();
+      for (const member of Object.values(snapshot.staff).sort((a, b) => compareIds(a.id, b.id))) {
+        const next = member.travel?.path[0];
+        const ticks = member.travel?.blockedTicks ?? 0;
+        if (!next || ticks <= 0) continue;
+        const key = `${next.x},${next.y}`;
+        if ((blockedOn.get(key)?.ticks ?? 0) < ticks) blockedOn.set(key, { ticks, role: member.role });
+      }
+      const minTicks = JAM_ALERT_SECONDS * snapshot.tickHz;
+      for (const [key, actors] of Object.entries(grid.actorsByTile).sort(([a], [b]) => compareIds(a, b))) {
+        const blocked = blockedOn.get(key);
+        if ((actors?.length ?? 0) < BALANCE.tileCapacity || !blocked || blocked.ticks < minTicks) continue;
+        const waited = Math.floor(blocked.ticks / snapshot.tickHz);
+        alerts.push({
+          id: `jam-${key}`,
+          text: `Tile ${key} is full (${actors?.length ?? 0}/${BALANCE.tileCapacity}): ${roleName(blocked.role)} blocked ${waited}s`,
+        });
       }
     }
   }
@@ -316,6 +338,54 @@ export function fairnessAlerts(snapshot: SimSnapshot): FairnessAlert[] {
   const pass = passDishCount(snapshot);
   if (pass > 0) alerts.push({ id: 'pass', text: pass === 1 ? '1 dish on the pass' : `${pass} dishes on the pass` });
   return alerts;
+}
+
+export interface StaffCapacity {
+  /** Staff on duty at the active site. */
+  count: number;
+  /** Hire limit for the current level (`levelProgression[level].maxStaff`). */
+  max: number;
+  level: number;
+  /** Hiring is refused until the level rises (or someone is fired). */
+  atCap: boolean;
+}
+
+/** Staff X / Y for the hire UI, from the same limit `hire_staff` enforces. */
+export function staffCapacity(snapshot: SimSnapshot): StaffCapacity {
+  const level = snapshot.empire.restaurantLevel;
+  const { maxStaff } = levelLimits(level);
+  const count = Object.keys(snapshot.staff).length;
+  return { count, max: maxStaff, level, atCap: count >= maxStaff };
+}
+
+/**
+ * Pre-open checks for the Open day button. Empty means nothing to warn about.
+ * These are warnings, not rules: the player may open anyway (a broken station
+ * with no cash to repair it must never lock the game).
+ */
+export function openDayWarnings(snapshot: SimSnapshot): string[] {
+  if (snapshot.phase !== 'prep') return [];
+  const site = activeSite(snapshot);
+  if (!site) return [];
+  const out: string[] = [];
+  const guests = snapshot.forecastGuests;
+  const { ingredients, cleanPlates, dirtyPlates } = site.inventory;
+  if (ingredients < guests) {
+    out.push(`Only ${ingredients} ingredients for about ${guests} guests: buy ${guests - ingredients} more.`);
+  }
+  // Plates are washed and reused during service, so half the forecast is enough to start.
+  if (cleanPlates < Math.ceil(guests / 2)) {
+    const dirty = dirtyPlates > 0 ? ` (${dirtyPlates} dirty wait for washing)` : '';
+    out.push(`Only ${cleanPlates} clean plates for about ${guests} guests${dirty}.`);
+  }
+  for (const station of Object.values(site.stations).sort((a, b) => compareIds(a.id, b.id))) {
+    if (station.condition <= 0) out.push(`${CATALOG[station.kind].name} is broken: repair it or its orders will stall.`);
+  }
+  const roles = new Set(Object.values(snapshot.staff).map((member) => member.role));
+  for (const role of ['chef', 'waiter', 'cleaner'] as const) {
+    if (!roles.has(role)) out.push(`No ${roleName(role).toLowerCase()} on staff.`);
+  }
+  return out;
 }
 
 export function staffOnDuty(snapshot: SimSnapshot): StaffMember[] {

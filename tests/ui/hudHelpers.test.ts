@@ -15,6 +15,7 @@ import {
   activeSite,
   fairnessAlerts,
   inspectTile,
+  JAM_ALERT_SECONDS,
   listServiceTasks,
   resolveFloorTap,
   staffChoice,
@@ -88,6 +89,7 @@ describe('command and money text', () => {
       servedGuests: 2,
       lostGuests: 0,
       revenue: 24,
+      tips: 0,
       costs: { wages: 60, ingredients: 0, repairs: 0, furniture: 25, expansion: 500 },
       totalCosts: 585,
       profit: -561,
@@ -166,6 +168,14 @@ describe('fairness and jobs from a snapshot', () => {
         },
       },
       movementWarnings: [{ taskId: 'task_1', reason: 'stuck' }],
+      // A waiter has been stuck 3 s stepping onto the full tile 1,1.
+      staff: {
+        ...base.staff,
+        blocked_waiter: {
+          id: 'blocked_waiter', role: 'waiter', tile: { x: 1, y: 2 },
+          travel: { taskId: 'task_9', destination: { x: 1, y: 0 }, path: [{ x: 1, y: 1 }], blockedTicks: 3 * base.tickHz },
+        },
+      },
       empire: {
         ...base.empire,
         restaurants: {
@@ -186,11 +196,73 @@ describe('fairness and jobs from a snapshot', () => {
     expect(alerts.some((text) => text.includes('broken'))).toBe(true);
     expect(alerts.some((text) => text.includes('Ingredients low'))).toBe(true);
     expect(alerts.some((text) => text.includes('Clean plates low'))).toBe(true);
-    expect(alerts.some((text) => text.includes('Tile 1,1 is full'))).toBe(true);
+    expect(alerts).toContain('Tile 1,1 is full (2/2): Waiter blocked 3s');
     expect(alerts.some((text) => text.includes('stuck'))).toBe(true);
     expect(listServiceTasks(patched)).toEqual([
       expect.objectContaining({ taskId: 'task_1', role: 'chef', warning: 'stuck', label: 'Cook · order_1' }),
     ]);
+  });
+});
+
+describe('jam alerts only for real blocks (P2 polish)', () => {
+  function fullTile(blockedTicks: number | null): SimSnapshot {
+    const base = GameSim.newGame({ seed: 4 }).getSnapshot();
+    const site = activeSite(base)!;
+    const staff = blockedTicks === null ? base.staff : {
+      ...base.staff,
+      walker: {
+        id: 'walker', role: 'chef' as const, tile: { x: 7, y: 6 },
+        travel: { taskId: 'task_9', destination: { x: 9, y: 6 }, path: [{ x: 8, y: 6 }, { x: 9, y: 6 }], blockedTicks },
+      },
+    };
+    return {
+      ...base,
+      phase: 'service',
+      staff,
+      empire: {
+        ...base.empire,
+        restaurants: {
+          ...base.empire.restaurants,
+          [site.id]: {
+            ...site,
+            // A seated guest and the waiter serving them: ordinary 2/2.
+            grid: { ...site.grid!, actorsByTile: { ...site.grid!.actorsByTile, '8,6': ['party_1/guest/0', 'staff_2'] } },
+          },
+        },
+      },
+    };
+  }
+  const jams = (snap: SimSnapshot) => fairnessAlerts(snap).filter((alert) => alert.id.startsWith('jam-'));
+
+  it('does not alert on a full seat tile nobody is waiting for', () => {
+    expect(jams(fullTile(null))).toEqual([]);
+  });
+
+  it('does not alert on a short block while people pass', () => {
+    expect(jams(fullTile(JAM_ALERT_SECONDS * BALANCE.tickHz - 1))).toEqual([]);
+  });
+
+  it('alerts once someone has been blocked on the full tile long enough', () => {
+    expect(jams(fullTile(JAM_ALERT_SECONDS * BALANCE.tickHz)).map((alert) => alert.text)).toEqual([
+      `Tile 8,6 is full (2/2): Chef blocked ${JAM_ALERT_SECONDS}s`,
+    ]);
+  });
+
+  it('a normal starter service day raises no jam alert', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    let jamTicks = 0;
+    let fullTicks = 0;
+    while (sim.phase !== 'summary') {
+      sim.step(5);
+      const snap = sim.getSnapshot();
+      const grid = activeSite(snap)!.grid!;
+      if (Object.values(grid.actorsByTile).some((a) => (a?.length ?? 0) >= BALANCE.tileCapacity)) fullTicks += 1;
+      if (jams(snap).length > 0) jamTicks += 1;
+    }
+    // Tiles do fill up during ordinary service; none of it is a jam.
+    expect(fullTicks).toBeGreaterThan(0);
+    expect(jamTicks).toBe(0);
   });
 });
 

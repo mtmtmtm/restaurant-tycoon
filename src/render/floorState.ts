@@ -9,7 +9,7 @@
 
 import { BALANCE } from '../config/balance';
 import { CATALOG, type ObjectKind, type StationKind } from '../config/catalog';
-import { RECIPES, type RoleId } from '../config/recipes';
+import type { RoleId } from '../config/recipes';
 import type { RestaurantState } from '../empire/types';
 import { tileKey, type GridState } from '../sim/grid';
 import { guestId } from '../sim/guestOccupancy';
@@ -23,6 +23,7 @@ import {
   type Rotation,
 } from '../sim/layout';
 import { parseLeaseKey, type LeaseKey } from '../sim/leases';
+import { partyPayment } from '../sim/parties';
 import { findPath } from '../sim/pathfinding';
 import { compareIds, type PartyStatus, type WorkItem } from '../sim/service';
 import type { SimSnapshot } from '../sim/snapshot';
@@ -418,10 +419,12 @@ export function evaluatePlacementGhost(
   if (overlay.tool === 'place') {
     const placement = { kind: overlay.placeKind, origin: hoveredTile, rotation: overlay.placeRotation };
     const blocker = placementBlocker(site.grid, placement);
-    const affordable = snapshot.empire.cash - CATALOG[placement.kind].cost >= BALANCE.debtBailoutFloor;
+    const def = CATALOG[placement.kind];
+    const affordable = snapshot.empire.cash - def.cost >= BALANCE.debtBailoutFloor;
+    // Same gate as `addObject`: a disabled kind (e.g. chair) is never green.
     return {
       ...placement,
-      valid: blocker === undefined && affordable,
+      valid: def.enabled && blocker === undefined && affordable,
       tiles: footprintTilesOf(placement),
       interactionTiles: interactionTilesOf(placement),
     };
@@ -541,15 +544,10 @@ export class PopupTracker {
         const anchor = (party.tableId ? tableCenterById.get(party.tableId) : undefined)
           ?? this.lastPartyAnchor.get(party.id)
           ?? { x: door.x, z: door.z };
-        let served = 0;
-        let revenue = 0;
-        for (const orderId of party.orderIds) {
-          const order = snapshot.service.orders[orderId];
-          if (order?.status !== 'served') continue;
-          served += 1;
-          revenue += RECIPES[order.dish].sellPrice;
-        }
-        const rep = BALANCE.repOnSuccess * served;
+        // Same numbers `payAndLeave` books: dish sales + satisfaction tip, and rep.
+        const payment = partyPayment(party, snapshot.service.orders);
+        const revenue = payment.revenue + payment.tip;
+        const rep = payment.rep;
         if (revenue > 0) {
           this.active.push({
             id: `pop_${++this.nextSeq}`,

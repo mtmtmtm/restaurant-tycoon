@@ -180,6 +180,15 @@ describe('floor state derivations', () => {
     );
     expect(blockedSpot?.valid).toBe(false);
 
+    // A disabled kind (chair, P2 polish) is never green, matching `addObject`.
+    const chairSpot = evaluatePlacementGhost(
+      base,
+      site,
+      baseOverlay({ tool: 'place', placeKind: 'chair' }),
+      { x: 2, y: 6 },
+    );
+    expect(chairSpot?.valid).toBe(false);
+
     // Move ghost ignores the moving object's own tile.
     const selfMove = evaluatePlacementGhost(
       base,
@@ -360,11 +369,12 @@ describe('pay/walkout popups and guest motion trackers', () => {
       },
     };
     const immediatePopups = popups.sync(t1, site, 0);
-    expect(immediatePopups.map((p) => p.text)).toEqual(expect.arrayContaining(['+$24', '-2★']));
+    // Satisfaction 0.9: $24 + round(24 × 0.25 × 0.9) = $29 tip included; 2★ + 1★ delight bonus.
+    expect(immediatePopups.map((p) => p.text)).toEqual(expect.arrayContaining(['+$29', '-2★']));
 
-    // 4 ticks later the staggered +2★ popup is also visible.
+    // 4 ticks later the staggered +3★ popup is also visible.
     const t2: SimSnapshot = { ...t1, tick: 109 };
-    expect(popups.sync(t2, site, 0).map((p) => p.text)).toEqual(expect.arrayContaining(['+$24', '+2★', '-2★']));
+    expect(popups.sync(t2, site, 0).map((p) => p.text)).toEqual(expect.arrayContaining(['+$29', '+3★', '-2★']));
 
     // Departing guests start walking toward entrance, then vanish completely well within 6s while still in service.
     expect(motion.sync(t1, site, 0).every((g) => g.departing)).toBe(true);

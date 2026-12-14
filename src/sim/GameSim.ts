@@ -12,7 +12,11 @@ import { validateLayout } from '../editor/validation';
 import { assertValidStaff, reassignStaff, setTaskPriority } from './agents';
 import type { CommandResult, SimCommand } from './commands';
 import { advanceDayCycle, beginClosing, beginService, startNextDay } from './dayLoop';
-import { canSpend, createLedger, forecastGuests, isValidCosts, isValidLedger, normalizeLedgerCosts, spendFor, type DayLedger } from './economy';
+import {
+  canSpend, createLedger, forecastGuests, furnitureRefund, isValidCosts, isValidLedger, normalizeLedgerCosts, recordSale, spendFor,
+  type DayLedger,
+} from './economy';
+import { getObject } from './layout';
 import { restoreGuestOccupancy } from './guestOccupancy';
 import { dayClockProblem, defaultSchedule, scheduleProblem, type DaySchedule } from './schedule';
 import { repairStation } from './wear';
@@ -164,9 +168,10 @@ export class GameSim {
         return setTaskPriority(this, cmd.taskId, cmd.priority);
       case 'place_object':
         return this.placeObject(cmd);
+      case 'remove_object':
+        return this.removeObject(cmd);
       case 'move_object':
       case 'rotate_object':
-      case 'remove_object':
       case 'hire_staff':
       case 'fire_staff':
         return applyLayoutCommand(this, cmd);
@@ -216,6 +221,21 @@ export class GameSim {
     const placed = applyLayoutCommand(this, cmd);
     if (placed.ok && !spendFor(this, cost, 'furniture')) throw new Error('placeObject: spend failed after check');
     return placed;
+  }
+
+  /**
+   * Removes furniture and refunds it (`furnitureRefund`): the catalog cost in
+   * full up to this prep's furniture spend, `removeResaleFraction` of the rest.
+   * The refunded same-day part comes off the ledger's furniture cost.
+   */
+  private removeObject(cmd: Extract<SimCommand, { type: 'remove_object' }>): CommandResult {
+    const obj = this.state.phase === 'prep' ? getObject(activeRestaurant(this), cmd.objectId) : undefined;
+    const removed = applyLayoutCommand(this, cmd);
+    if (!removed.ok || !obj) return removed;
+    const refund = furnitureRefund(CATALOG[obj.kind].cost, this.ledger.costs.furniture);
+    this.ledger.costs.furniture -= refund.undone;
+    recordSale(this.empire, refund.total);
+    return { ...removed, refund: refund.total };
   }
 
   private setSchedule(schedule: DaySchedule): CommandResult {
@@ -384,6 +404,8 @@ export class GameSim {
       if (typeof next.lastSummary !== 'object') throw new Error('GameSim.load: lastSummary is invalid');
       normalizeLedgerCosts(next.lastSummary);
       if (!isValidCosts(next.lastSummary.costs)) throw new Error('GameSim.load: lastSummary.costs is invalid');
+      // Summaries written before tips existed.
+      if (next.lastSummary.tips === undefined) next.lastSummary.tips = 0;
     }
     if (typeof next.empire !== 'object' || next.empire === null || typeof next.empire.restaurants !== 'object' || next.empire.restaurants === null) {
       throw new Error('GameSim.load: empire.restaurants is invalid');

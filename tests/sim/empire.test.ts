@@ -231,6 +231,8 @@ describe('highest restaurant level (high-water)', () => {
     const originalObjects = structuredClone(restaurant.objects);
     const place = { type: 'place_object', kind: 'decor', origin: { x: 12, y: 10 } } as const;
     const hire = { type: 'hire_staff', role: 'waiter' } as const;
+    // Level 1 allows a fourth hand (P2 polish), then the limit holds.
+    expect(sim.dispatch(hire).ok).toBe(true);
     expect(sim.dispatch(hire)).toMatchObject({ ok: false, reason: expect.stringMatching(/staff limit/i) });
     expect(sim.dispatch(place).ok).toBe(false);
 
@@ -243,7 +245,6 @@ describe('highest restaurant level (high-water)', () => {
     expect(restaurant.objects).toEqual(originalObjects);
     expect(sim.dispatch({ type: 'next_day' }).ok).toBe(true);
     expect(sim.dispatch(place).ok).toBe(true);
-    expect(sim.dispatch(hire).ok).toBe(true);
     expect(sim.dispatch(hire).ok).toBe(true);
     expect(sim.dispatch(hire).ok).toBe(false);
 

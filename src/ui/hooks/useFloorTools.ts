@@ -94,6 +94,7 @@ export function useFloorTools(
       setSelection({ ...outcome.selection, objectId: result.objectId });
     } else if (result.ok && outcome.command.type === 'remove_object' && outcome.selection) {
       setSelection({ ...outcome.selection, objectId: undefined });
+      if (result.refund !== undefined) setNotice(`Removed · refunded $${result.refund}.`);
     } else {
       setSelection(outcome.selection);
     }

@@ -11,7 +11,8 @@
  * that fits nowhere does not block smaller parties behind it.
  *
  * Patience runs from arrival until the last order is served. Success pays the
- * dish price and `repOnSuccess` per guest; an impatient leave costs
+ * dish price per served guest plus a satisfaction-scaled tip, and earns
+ * reputation by satisfaction (see `partyPayment`); an impatient leave costs
  * `repOnImpatientLeave` once per party.
  *
  * Pure: no DOM, render, or UI imports.
@@ -24,7 +25,7 @@ import { placeGuestQueue, planGuestSeats, setGuestTiles } from './guestOccupancy
 import { nextId } from './ids';
 import { areAllFree, hasOwn, leaseKey, type LeaseKey } from './leases';
 import { cancelServiceTask, discardOrder } from './orders';
-import { activeRestaurant, compareIds, sortedValues, type Party, type ServiceHost, type TableState } from './service';
+import { activeRestaurant, compareIds, sortedValues, type Order, type Party, type ServiceHost, type TableState } from './service';
 import { completeTask, createTask, startTask, tryClaimTask } from './tasks';
 import type { EntityId } from './types';
 
@@ -133,18 +134,56 @@ function vacateTable(sim: ServiceHost, party: Party, done: boolean): void {
   }
 }
 
-/** Eating party pays for every served order and leaves (table left dirty if plates remain). */
-export function payAndLeave(sim: ServiceHost, party: Party): void {
+export interface PartyPayment {
+  /** Served guests (one dish each). */
+  served: number;
+  /** Dish sales: sell price of every served order. */
+  revenue: number;
+  /** Satisfaction tip on top of `revenue` (whole dollars). */
+  tip: number;
+  /** Reputation change on pay (never negative). */
+  rep: number;
+}
+
+/**
+ * What a paying party hands over. Pure, so the day summary and the floor's
+ * `+$` / `★` popups agree with the sim:
+ * - revenue: `sellPrice` per served order;
+ * - tip: `round(revenue × tipFractionAtFullSatisfaction × satisfaction)`;
+ * - rep: `repOnSuccess` per served guest when satisfaction is at least
+ *   `satisfactionRepFloor` (none below it), plus `repBonusDelighted` once
+ *   when it reaches `satisfactionDelightThreshold`.
+ * A party with no satisfaction recorded (older saves) tips nothing and earns
+ * the base reputation, as before satisfaction paid.
+ */
+export function partyPayment(
+  party: Pick<Party, 'orderIds' | 'satisfaction'>, orders: Readonly<Record<string, Order | undefined>>,
+): PartyPayment {
   let served = 0;
   let revenue = 0;
   for (const id of party.orderIds) {
-    const order = sim.service.orders[id];
+    const order = hasOwn(orders, id) ? orders[id] : undefined;
     if (order?.status !== 'served') continue;
     served += 1;
     revenue += RECIPES[order.dish].sellPrice;
   }
-  recordSale(sim.empire, revenue);
-  adjustReputation(sim.empire, BALANCE.repOnSuccess * served);
+  const satisfaction = party.satisfaction;
+  if (served === 0) return { served, revenue, tip: 0, rep: 0 };
+  if (satisfaction === null || !Number.isFinite(satisfaction)) {
+    return { served, revenue, tip: 0, rep: BALANCE.repOnSuccess * served };
+  }
+  const s = Math.min(1, Math.max(0, satisfaction));
+  const tip = Math.round(revenue * BALANCE.tipFractionAtFullSatisfaction * s);
+  let rep = s >= BALANCE.satisfactionRepFloor ? BALANCE.repOnSuccess * served : 0;
+  if (s >= BALANCE.satisfactionDelightThreshold) rep += BALANCE.repBonusDelighted;
+  return { served, revenue, tip, rep };
+}
+
+/** Eating party pays for every served order (plus tip) and leaves (table left dirty if plates remain). */
+export function payAndLeave(sim: ServiceHost, party: Party): void {
+  const { revenue, tip, rep } = partyPayment(party, sim.service.orders);
+  recordSale(sim.empire, revenue + tip);
+  adjustReputation(sim.empire, rep);
   vacateTable(sim, party, true);
   party.status = 'paid';
   party.leftTick = sim.tick;

@@ -10,8 +10,9 @@
  *                         (order → ready).
  *   waiter  seat_party, take_order (creates one order per guest),
  *           deliver_order (order lease; must match the pass slot's orderId
- *                         and the party's table), clear_table (plates to the
- *                         dirty stack, table seatable again).
+ *                         and the party's table).
+ *   cleaner clear_table   plates to the dirty stack, table seatable again
+ *                         (cleaner, so the lone waiter stays on the floor).
  *   cleaner wash_dishes   dishwasher + bin slots: scraps to the bin, dirty
  *                         plates back to clean stock.
  *
@@ -58,7 +59,7 @@ const ROLE_OF: Readonly<Record<WorkItem['kind'], RoleId>> = {
   seat_party: 'waiter',
   take_order: 'waiter',
   deliver_order: 'waiter',
-  clear_table: 'waiter',
+  clear_table: 'cleaner',
   prep_order: 'chef',
   cook_order: 'chef',
   wash_dishes: 'cleaner',

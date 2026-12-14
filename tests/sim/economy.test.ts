@@ -241,7 +241,8 @@ describe('end-of-day wages and summary', () => {
     expect(summary.costs.wages).toBe(wages);
     expect(summary.costs.ingredients).toBe(5 * BALANCE.dishBuyPrice);
     expect(summary.totalCosts).toBe(wages + 5 * BALANCE.dishBuyPrice);
-    expect(summary.profit).toBe(summary.revenue - summary.totalCosts);
+    expect(summary.profit).toBe(summary.revenue + summary.tips - summary.totalCosts);
+    expect(summary.tips).toBeGreaterThanOrEqual(0);
     expect(summary.revenue).toBe(summary.servedGuests * BALANCE.dishSellPrice);
     expect(summary.arrivedGuests).toBeGreaterThanOrEqual(summary.servedGuests + summary.lostGuests);
     expect(summary.servedGuests).toBeGreaterThan(0);
@@ -251,7 +252,7 @@ describe('end-of-day wages and summary', () => {
     expect(summary.reputationStart).toBe(repAtOpen);
     expect(summary.reputationDelta).toBe(sim.empire.sharedReputation - repAtOpen);
     expect(summary.levelEnd).toBe(levelForReputation(sim.empire.sharedReputation));
-    expect(sim.empire.cash).toBe(cashAtOpen + summary.revenue - wages);
+    expect(sim.empire.cash).toBe(cashAtOpen + summary.revenue + summary.tips - wages);
     expect(summary.cashEnd).toBe(sim.empire.cash);
 
     const cash = sim.empire.cash;

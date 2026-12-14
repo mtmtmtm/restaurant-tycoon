@@ -8,7 +8,7 @@ import { GameSim } from '../../src/sim/GameSim';
 import { isWalkable, tileKey } from '../../src/sim/grid';
 import { assertLeaseInvariants } from '../../src/sim/invariants';
 import { addObject, interactionTilesOf, type PlacedObject } from '../../src/sim/layout';
-import { spawnParty } from '../../src/sim/parties';
+import { partyPayment, spawnParty } from '../../src/sim/parties';
 import { activeRestaurant, assertServiceInvariants } from '../../src/sim/service';
 import { registerStation } from '../../src/sim/service';
 import { buildStarterRestaurant, splitStarter, STARTER_STAFF } from '../../src/sim/starters';
@@ -89,7 +89,9 @@ describe('starter restaurant', () => {
       assertServiceInvariants(sim);
     });
     expect(sim.getSnapshot().movementWarnings).toEqual([]);
-    expect(sim.empire.cash).toBe(BALANCE.startingCash + 2 * BALANCE.dishSellPrice);
+    const pay = partyPayment(sim.service.parties[partyId]!, sim.service.orders);
+    expect(pay.revenue).toBe(2 * BALANCE.dishSellPrice);
+    expect(sim.empire.cash).toBe(BALANCE.startingCash + pay.revenue + pay.tip);
   });
 });
 
@@ -137,7 +139,7 @@ describe('layout validation', () => {
     const sim = starterSim();
     const r = activeRestaurant(sim);
     for (const kind of ['bin', 'entrance'] as const) {
-      for (const o of objectsOf(sim, kind)) expect(sim.dispatch({ type: 'remove_object', objectId: o.id })).toEqual({ ok: true });
+      for (const o of objectsOf(sim, kind)) expect(sim.dispatch({ type: 'remove_object', objectId: o.id })).toMatchObject({ ok: true });
     }
     expect(Object.values(r.stations).some((s) => s.kind === 'bin')).toBe(false);
     const result = validateLayout(sim);
