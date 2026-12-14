@@ -766,10 +766,65 @@ export class GuestMotionTracker {
     const visuals: GuestVisual[] = [];
     const parties = Object.values(snapshot.service.parties).sort((a, b) => compareIds(a.id, b.id));
 
+    // Parties waiting for the waiter (seating, no floor tiles yet) stand in a
+    // render-only doorway line so they stay visible without blocking pathfinding.
+    let holdingLine = 0;
+    for (const party of parties) {
+      if (party.status !== 'seating' || (party.guestTiles?.length ?? 0) > 0) continue;
+      for (let index = 0; index < party.size; index++) {
+        const id = guestId(party.id, index);
+        liveGuestIds.add(id);
+        this.departing.delete(id);
+        const variant = guestVariantIndex(party.id, index);
+        const lane = holdingLine++;
+        const targetX = entryX + ((lane % 2) * 0.28 - 0.14);
+        const targetZ = entryZ + Math.floor(lane / 2) * 0.32 + 0.2;
+        const targetKey = `hold:${lane}`;
+        let track = this.active.get(id);
+        if (!track) {
+          track = {
+            id,
+            partyId: party.id,
+            variant,
+            x: initialLoad ? targetX : entryX,
+            z: initialLoad ? targetZ : entryZ,
+            targetKey,
+            waypoints: initialLoad ? [] : [{ x: targetX, z: targetZ }],
+            facing: 1,
+            walkPhase: 0,
+            moving: !initialLoad,
+          };
+          this.active.set(id, track);
+        } else if (track.targetKey !== targetKey) {
+          track.targetKey = targetKey;
+          track.waypoints = [{ x: targetX, z: targetZ }];
+        }
+        const stillMoving = advanceAlongWaypoints(track, dtSec * GUEST_WALK_SPEED);
+        track.moving = stillMoving;
+        const bob = stillMoving ? Math.abs(Math.sin(track.walkPhase * Math.PI * 1.8)) * 0.075 : 0;
+        visuals.push({
+          id,
+          partyId: party.id,
+          variant,
+          x: track.x,
+          y: 0.02 + bob,
+          z: track.z,
+          facing: track.facing,
+          seated: false,
+          moving: stillMoving,
+          bob,
+          departing: false,
+        });
+      }
+    }
+
     for (const party of parties) {
       const tiles = party.guestTiles ?? [];
       if (tiles.length === 0) continue;
-      const seatedAtTable = party.tableId !== null;
+      // Seated pose only after the waiter finishes guiding them off the entrance line.
+      const seatedAtTable = party.tableId !== null
+        && party.status !== 'queued'
+        && party.status !== 'seating';
       const tableCenter = party.tableId ? tableCenterById.get(party.tableId) : undefined;
 
       tiles.forEach((tile, index) => {

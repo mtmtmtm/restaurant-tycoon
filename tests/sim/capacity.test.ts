@@ -119,7 +119,7 @@ describe('staff movement', () => {
     expect(canEnter(grid, spare, undefined)).toBe(false);
   });
 
-  it('moves queue reservations to the table, preserves them on load, and frees them on exit', () => {
+  it('keeps queue tiles until the waiter seats them, then preserves seats on load and frees on exit', () => {
     const sim = enterUnscheduledService(GameSim.newGame({ seed: 1 }));
     const site = activeRestaurant(sim);
     const tables = Object.values(site.tables);
@@ -134,10 +134,17 @@ describe('staff movement', () => {
     tables.find((table) => table.seatCount === 4)!.dirty = false;
     seatQueuedParties(sim);
     expect(party.status).toBe('seating');
-    expect(party.guestTiles).toHaveLength(4);
-    expect(party.guestTiles!.map(tileKey)).not.toEqual(queueTiles);
+    // Off the walkable queue while the waiter walks to the door (still drawn in render).
+    expect(party.guestTiles ?? []).toEqual([]);
     const guestsOnFloor = (game: GameSim) => Object.values(activeRestaurant(game).grid!.actorsByTile)
       .flat().filter((actor) => actor?.startsWith(`${id}/guest/`));
+    expect(guestsOnFloor(sim)).toEqual([]);
+
+    // Finish the waiter's seat_party so guests take table seats.
+    for (let i = 0; i < 400 && party.status === 'seating'; i++) sim.step(1);
+    expect(party.status).toBe('ordering');
+    expect(party.guestTiles).toHaveLength(4);
+    expect(party.guestTiles!.map(tileKey)).not.toEqual(queueTiles);
     expect(guestsOnFloor(sim)).toHaveLength(4);
 
     const saved = sim.serialize();

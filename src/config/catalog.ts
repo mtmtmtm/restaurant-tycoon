@@ -32,12 +32,20 @@ export const SEA_GLASS = {
   highlight: '#f0d6b0',
 } as const;
 
-/** P · Service Uniform: high-contrast staff vs guest colours. */
+/** P · Service Uniform (art-style-samples-codex-chibi option P). */
 export const SERVICE_UNIFORM = {
-  vest: '#2c6168',
-  sleeves: '#fff7de',
-  bowTie: '#ebac9d',
-  guestSweater: '#a34753',
+  vest: '#273f4e',
+  sleeves: '#fff7e4',
+  sleeveShade: '#bbceca',
+  bowTie: '#cf6f68',
+  trousers: '#394450',
+  shoes: '#7a7775',
+  skin: '#d79c72',
+  skinShade: '#b57458',
+  hair: '#4c3838',
+  hairLight: '#805748',
+  guestSweater: '#a05266',
+  guestSweaterShade: '#783d53',
   patienceBar: '#e0a23a',
 } as const;
 
