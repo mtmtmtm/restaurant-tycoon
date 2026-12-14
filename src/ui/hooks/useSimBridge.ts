@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { BALANCE } from '../../config/balance';
 import { Autosaver } from '../../persistence/autosave';
 import { getDefaultStore, type LocalStore } from '../../persistence/localStore';
-import { GameRenderer } from '../../render/GameRenderer';
+import { GameRenderer, type FloorToolOverlay } from '../../render/GameRenderer';
 import type { CommandResult, SimCommand } from '../../sim/commands';
 import { GameSim } from '../../sim/GameSim';
 import type { SimSnapshot } from '../../sim/snapshot';
@@ -40,6 +40,7 @@ export interface SimBridge {
   readSnapshot: () => SimSnapshot | null;
   pickTile: (clientX: number, clientY: number) => Tile | null;
   resetView: () => void;
+  setFloorOverlay: (overlay: FloorToolOverlay | null) => void;
 }
 
 function freshSeed(): number {
@@ -54,6 +55,7 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
   const saverRef = useRef<Autosaver | null>(null);
   const storeRef = useRef<LocalStore | null>(null);
   const rendererRef = useRef<GameRenderer | null>(null);
+  const overlayRef = useRef<FloorToolOverlay | null>(null);
   const snapRef = useRef<SimSnapshot | null>(null);
   const pausedRef = useRef(false);
   const speedRef = useRef(1);
@@ -194,6 +196,7 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     try {
       renderer = new GameRenderer();
       renderer.mount(el);
+      renderer.setToolOverlay(overlayRef.current);
       rendererRef.current = renderer;
       setWebglUnavailable(false);
     } catch {
@@ -325,6 +328,11 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     rendererRef.current?.setView({ pan: { x: 0, y: 0 }, zoom: 1 });
   }, []);
 
+  const setFloorOverlay = useCallback((overlay: FloorToolOverlay | null) => {
+    overlayRef.current = overlay;
+    rendererRef.current?.setToolOverlay(overlay);
+  }, []);
+
   return {
     screen,
     hasSave,
@@ -346,5 +354,6 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     readSnapshot,
     pickTile,
     resetView,
+    setFloorOverlay,
   };
 }

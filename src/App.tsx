@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Hud } from './ui/Hud';
 import { useFloorTools } from './ui/hooks/useFloorTools';
 import { useSimBridge } from './ui/hooks/useSimBridge';
@@ -10,6 +10,26 @@ export function App() {
   const bridge = useSimBridge(host);
   const tools = useFloorTools(bridge.dispatch, bridge.snapshot?.empire.activeRestaurantId ?? null);
   const taps = useRef(createTapTracker());
+
+  useEffect(() => {
+    bridge.setFloorOverlay({
+      selectedTile: tools.selection?.tile ?? null,
+      selectedObjectId: tools.selection?.objectId,
+      tool: tools.tool,
+      panel: tools.panel,
+      placeKind: tools.placeKind,
+      placeRotation: tools.placeRotation,
+      pendingMoveId: tools.pendingMoveId,
+    });
+  }, [
+    bridge.setFloorOverlay,
+    tools.selection,
+    tools.tool,
+    tools.panel,
+    tools.placeKind,
+    tools.placeRotation,
+    tools.pendingMoveId,
+  ]);
 
   return (
     <main className="app">
