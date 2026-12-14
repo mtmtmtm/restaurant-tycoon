@@ -52,6 +52,7 @@ export function DaySummary({
               <div><dt>Parties</dt><dd>{summary.arrivedParties} arrived · {summary.lostGuests} guests left unpaid</dd></div>
               <div><dt>Satisfaction</dt><dd>{formatSatisfaction(summary.avgSatisfaction)}</dd></div>
               <div><dt>Revenue</dt><dd>{formatCash(summary.revenue)}</dd></div>
+              {(summary.tips ?? 0) > 0 && <div><dt>Tips</dt><dd>{formatCash(summary.tips)}</dd></div>}
               {summaryCostRows(summary).map((row) => (
                 <div key={row.label}><dt>{row.label}</dt><dd>{formatCash(row.amount)}</dd></div>
               ))}

@@ -32,12 +32,20 @@ until you choose New game, which replaces it. New game also starts the autosave.
 - Inspect, place, move, rotate, or remove furniture. Pick a piece and a
   rotation, then tap a floor tile. Placement, movement, and rotation check
   access before committing. A refused placement leaves your cash intact.
+  Each piece refunds on its own: removing a piece you placed this prep
+  refunds its full price; removing a starter or earlier-day piece refunds
+  half of that piece's price, even if you bought something else this prep.
+  Chairs are not placeable yet (tables
+  already seat their guests).
 - Hire or fire chefs, waiters, and cleaners. Buy ingredient portions. Repair
   worn or broken stations.
 - Set the day's hours (seconds after open; 300 seconds is five minutes at 1×)
   and read the guest forecast. Apply hours before Open day.
 - Switch the active restaurant, or unlock a second location once the campaign
-  gates are met. Open day starts service.
+  gates are met. Open day starts service. If ingredients or clean plates are
+  short of the forecast, a station is broken, or a role is missing, the
+  warnings show above the button and the first click turns it into
+  Open anyway.
 
 **Service.** Pause, or run at 1×, 2×, or 4× (Space, and the 1 / 2 / 3 keys,
 when you are not typing in a field). Close doors ends arrivals early; guests
@@ -45,11 +53,19 @@ already inside still finish. Tap a tile to inspect what is on it. A seated
 party's table shows the party size and status. Guest details — patience,
 satisfaction, and orders — are in the Guests list. Tapping the entrance does
 not select a queued party. The inspector also lists broken or worn equipment,
-full tiles, and jobs that have no path or are stuck. Choose a person and a job,
+tiles where staff have been blocked for 3 seconds or more, and jobs that have
+no path or are stuck. A seat tile shared by a guest and the waiter serving
+them is ordinary service and is not flagged. Choose a person and a job,
 then Reassign. A job names someone only while they are walking to it. Set
 priority when you want a job to run ahead of the others (higher first).
 
-**Summary.** The day report shows guests, revenue, wages, and any other costs.
+Paying parties tip by satisfaction (up to 25% when served within 30 seconds of
+arriving). They earn 1 reputation per served guest, plus 1 for the table when
+satisfaction is 90% or more. Below 25% satisfaction they pay but earn no
+reputation. Cleaners clear tables and wash plates, so the waiter stays on
+seating, orders, and delivery.
+
+**Summary.** The day report shows guests, revenue, tips, wages, and any other costs.
 A second-location purchase is labeled on its own line. Next day returns to prep.
 The game saves after commands, when the phase changes, and on a timer during
 service. If you start a new game in another tab, the older game stops
@@ -60,7 +76,7 @@ location.
 
 | Level | Reputation | Staff limit | Buildable floor |
 | --- | --- | --- | --- |
-| 1 | 0–59 | 3 | 12 × 11 |
+| 1 | 0–59 | 4 | 12 × 11 |
 | 2 | 60–79 | 5 | 14 × 12 |
 | 3 | 80–100 | 8 | 16 × 13 |
 
@@ -162,7 +178,8 @@ Keyboard shortcuts are ignored while a text field has focus.
   requeues the job.
 - The sim runs on the main thread (no Web Worker). No audio.
 - Balance values marked `pin` in `balance.ts` are first guesses. One chef
-  struggles to cook for a full house before guests run out of patience.
+  serves the day-1 forecast, but slowly: satisfaction (and tips) roughly
+  double with a second chef, which level 1's fourth staff slot allows.
 - The production bundle splits three.js (~540 kB minified, ~134 kB gzip)
   into its own vendor chunk.
 
@@ -173,7 +190,8 @@ desktop browser and on a touch device (or device emulation):
 
 1. **New game.** Title shows New game; with no save, no Continue. Start one:
    the starter floor appears with a chef, a waiter and a cleaner.
-2. **Prep.** Place a chair, rotate it, move it, remove it. Put a piece on a
+2. **Prep.** Place a plant, rotate it, move it, remove it (full refund). Remove a starter
+   plant: half its price back. Put a piece on a
    wall or on staff: the refusal lists reasons. Buy 10 portions and see cash
    drop. Set hours to 120 seconds and apply; the forecast updates.
 3. **Play a day.** Open day. Guests queue, take seats, and order. Check that

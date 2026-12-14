@@ -25,7 +25,6 @@
  */
 
 import { BALANCE, secondsToTicks } from '../config/balance';
-import { RECIPES } from '../config/recipes';
 import { assignAvailableStaff, runStaffMovement } from './agents';
 import {
   chargeMandatory,
@@ -40,7 +39,7 @@ import {
 import { recordRestaurantLevel } from '../empire/empire';
 import { hasOwn } from './leases';
 import { cancelServiceTasksOnBrokenStations, cancelServiceTask, planServiceTasks, requeueServiceWork, runServiceWork } from './orders';
-import { cancelForPartyLeave, payAndLeave, updateParties } from './parties';
+import { cancelForPartyLeave, partyPayment, payAndLeave, updateParties } from './parties';
 import { createDayClock, elapsedTicks, spawnDueArrivals, type DayClock, type DaySchedule } from './schedule';
 import { activeRestaurant, sortedValues, type Party, type ServiceHost } from './service';
 import { cancelTask, getTask, isLive } from './tasks';
@@ -151,6 +150,7 @@ export function buildDaySummary(sim: ServiceHost, state: DayCycleState): DaySumm
   let servedGuests = 0;
   let lostGuests = 0;
   let revenue = 0;
+  let tips = 0;
   let satisfactionWeight = 0;
   let satisfactionSum = 0;
   const parties = Object.values(sim.service.parties);
@@ -158,13 +158,10 @@ export function buildDaySummary(sim: ServiceHost, state: DayCycleState): DaySumm
     arrivedGuests += p.size;
     if (p.status === 'left') lostGuests += p.size;
     if (p.status !== 'paid') continue;
-    let served = 0;
-    for (const id of p.orderIds) {
-      const o = sim.service.orders[id];
-      if (o?.status !== 'served') continue;
-      served += 1;
-      revenue += RECIPES[o.dish].sellPrice;
-    }
+    const payment = partyPayment(p, sim.service.orders);
+    const { served } = payment;
+    revenue += payment.revenue;
+    tips += payment.tip;
     servedGuests += served;
     if (p.satisfaction !== null && served > 0) {
       satisfactionWeight += served;
@@ -181,9 +178,10 @@ export function buildDaySummary(sim: ServiceHost, state: DayCycleState): DaySumm
     servedGuests,
     lostGuests,
     revenue,
+    tips,
     costs,
     totalCosts,
-    profit: revenue - totalCosts,
+    profit: revenue + tips - totalCosts,
     avgSatisfaction: satisfactionWeight > 0 ? satisfactionSum / satisfactionWeight : null,
     reputationStart: state.ledger.reputationAtOpen,
     reputationEnd: rep,

@@ -116,10 +116,12 @@ export const CATALOG: Readonly<Record<ObjectKind, ObjectDef>> = {
     cost: 100, zones: ['dining'], blocksPath: true,
     seatCount: 4, slots: 0, wearPerUse: 0, repairCost: 0, enabled: true, color: SEA_GLASS.wood[0],
   },
+  // Disabled (P2 polish): a placed chair never granted a seat, so it was a
+  // $20 trap. Tables model their own seats; re-enable once chairs seat guests.
   chair: {
-    kind: 'chair', name: 'Chair', footprint: { w: 1, h: 1 },
+    kind: 'chair', name: 'Chair (coming soon)', footprint: { w: 1, h: 1 },
     interactionTiles: [{ dx: 0, dy: 0 }], cost: 20, zones: ['dining'], blocksPath: false,
-    seatCount: 1, slots: 1, wearPerUse: 0, repairCost: 0, enabled: true, color: SEA_GLASS.fabric[0],
+    seatCount: 1, slots: 1, wearPerUse: 0, repairCost: 0, enabled: false, color: SEA_GLASS.fabric[0],
   },
   fridge: {
     kind: 'fridge', name: 'Fridge', footprint: { w: 1, h: 1 },

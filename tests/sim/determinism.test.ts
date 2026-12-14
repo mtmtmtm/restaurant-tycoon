@@ -44,9 +44,12 @@ describe('config smoke', () => {
   });
 
   it('exposes catalog with disabled cashier/sushi hooks', () => {
-    for (const kind of ['entrance', 'table', 'chair', 'fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin', 'decor'] as const) {
+    for (const kind of ['entrance', 'table', 'table_small', 'fridge', 'prep', 'cooker', 'pass', 'dishwasher', 'bin', 'decor'] as const) {
       expect(CATALOG[kind].enabled).toBe(true);
     }
+    // P2 polish: chairs never granted seats, so they are off until they do.
+    expect(CATALOG.chair.enabled).toBe(false);
+    expect(PLACEABLE_KINDS).not.toContain('chair');
     expect(CATALOG.cashier_counter.enabled).toBe(false);
     expect(CATALOG.sushi_belt.enabled).toBe(false);
     expect(PLACEABLE_KINDS).not.toContain('cashier_counter');

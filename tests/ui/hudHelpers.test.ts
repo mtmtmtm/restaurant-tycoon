@@ -4,8 +4,11 @@ import { GameSim } from '../../src/sim/GameSim';
 import type { SimSnapshot } from '../../src/sim/snapshot';
 import {
   cashStatus,
+  clockLabel,
+  forecastLabel,
   formatCash,
   formatCommandFailure,
+  formatRemainingSeconds,
   formatSimClock,
   summaryCostRows,
 } from '../../src/ui/feedback';
@@ -14,11 +17,24 @@ import { POINTER_GESTURE_PX, advancePointerDrag, createPointerDrag } from '../..
 import {
   activeSite,
   fairnessAlerts,
+  hireLimitCopy,
+  hireSlotHint,
   inspectTile,
+  JAM_ALERT_SECONDS,
   listServiceTasks,
+  orderLine,
+  partyRows,
+  repProgress,
   resolveFloorTap,
+  shouldAutoOpenInspect,
+  staffCapacity,
   staffChoice,
+  staffGivenName,
+  staffRowLabel,
+  stockPressure,
 } from '../../src/ui/floorModel';
+import { hudChromeInsets } from '../../src/ui/hudChrome';
+import { compareIds, type Order, type Party } from '../../src/sim/service';
 import { advanceSimClock, clampSpeed, type SimClock } from '../../src/ui/simClock';
 import { createTapTracker } from '../../src/ui/tapTracker';
 import type { DaySummary } from '../../src/sim/economy';
@@ -88,6 +104,7 @@ describe('command and money text', () => {
       servedGuests: 2,
       lostGuests: 0,
       revenue: 24,
+      tips: 0,
       costs: { wages: 60, ingredients: 0, repairs: 0, furniture: 25, expansion: 500 },
       totalCosts: 585,
       profit: -561,
@@ -166,6 +183,14 @@ describe('fairness and jobs from a snapshot', () => {
         },
       },
       movementWarnings: [{ taskId: 'task_1', reason: 'stuck' }],
+      // A waiter has been stuck 3 s stepping onto the full tile 1,1.
+      staff: {
+        ...base.staff,
+        blocked_waiter: {
+          id: 'blocked_waiter', role: 'waiter', tile: { x: 1, y: 2 },
+          travel: { taskId: 'task_9', destination: { x: 1, y: 0 }, path: [{ x: 1, y: 1 }], blockedTicks: 3 * base.tickHz },
+        },
+      },
       empire: {
         ...base.empire,
         restaurants: {
@@ -186,11 +211,73 @@ describe('fairness and jobs from a snapshot', () => {
     expect(alerts.some((text) => text.includes('broken'))).toBe(true);
     expect(alerts.some((text) => text.includes('Ingredients low'))).toBe(true);
     expect(alerts.some((text) => text.includes('Clean plates low'))).toBe(true);
-    expect(alerts.some((text) => text.includes('Tile 1,1 is full'))).toBe(true);
+    expect(alerts).toContain('Waiter is stuck in a crowded aisle (3s)');
     expect(alerts.some((text) => text.includes('stuck'))).toBe(true);
     expect(listServiceTasks(patched)).toEqual([
-      expect.objectContaining({ taskId: 'task_1', role: 'chef', warning: 'stuck', label: 'Cook · order_1' }),
+      expect.objectContaining({ taskId: 'task_1', role: 'chef', warning: 'stuck', label: 'Cook', remainingSeconds: 3.5 }),
     ]);
+  });
+});
+
+describe('jam alerts only for real blocks (P2 polish)', () => {
+  function fullTile(blockedTicks: number | null): SimSnapshot {
+    const base = GameSim.newGame({ seed: 4 }).getSnapshot();
+    const site = activeSite(base)!;
+    const staff = blockedTicks === null ? base.staff : {
+      ...base.staff,
+      walker: {
+        id: 'walker', role: 'chef' as const, tile: { x: 7, y: 6 },
+        travel: { taskId: 'task_9', destination: { x: 9, y: 6 }, path: [{ x: 8, y: 6 }, { x: 9, y: 6 }], blockedTicks },
+      },
+    };
+    return {
+      ...base,
+      phase: 'service',
+      staff,
+      empire: {
+        ...base.empire,
+        restaurants: {
+          ...base.empire.restaurants,
+          [site.id]: {
+            ...site,
+            // A seated guest and the waiter serving them: ordinary 2/2.
+            grid: { ...site.grid!, actorsByTile: { ...site.grid!.actorsByTile, '8,6': ['party_1/guest/0', 'staff_2'] } },
+          },
+        },
+      },
+    };
+  }
+  const jams = (snap: SimSnapshot) => fairnessAlerts(snap).filter((alert) => alert.id.startsWith('jam-'));
+
+  it('does not alert on a full seat tile nobody is waiting for', () => {
+    expect(jams(fullTile(null))).toEqual([]);
+  });
+
+  it('does not alert on a short block while people pass', () => {
+    expect(jams(fullTile(JAM_ALERT_SECONDS * BALANCE.tickHz - 1))).toEqual([]);
+  });
+
+  it('alerts once someone has been blocked on the full tile long enough', () => {
+    expect(jams(fullTile(JAM_ALERT_SECONDS * BALANCE.tickHz)).map((alert) => alert.text)).toEqual([
+      `Chef is stuck in a crowded aisle (${JAM_ALERT_SECONDS}s)`,
+    ]);
+  });
+
+  it('a normal starter service day raises no jam alert', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    let jamTicks = 0;
+    let fullTicks = 0;
+    while (sim.phase !== 'summary') {
+      sim.step(5);
+      const snap = sim.getSnapshot();
+      const grid = activeSite(snap)!.grid!;
+      if (Object.values(grid.actorsByTile).some((a) => (a?.length ?? 0) >= BALANCE.tileCapacity)) fullTicks += 1;
+      if (jams(snap).length > 0) jamTicks += 1;
+    }
+    // Tiles do fill up during ordinary service; none of it is a jam.
+    expect(fullTicks).toBeGreaterThan(0);
+    expect(jamTicks).toBe(0);
   });
 });
 
@@ -306,5 +393,185 @@ describe('tap tracker', () => {
     taps.pointerCancel(3);
     taps.pointerDown(4, 8, 8);
     expect(taps.pointerUp(4, 8, 8)).toEqual({ x: 8, y: 8 });
+  });
+});
+
+describe('HUD labels, hire cap, and camera insets (P3 polish)', () => {
+  it('names staff from their id, and keeps coordinates out of the row', () => {
+    expect(staffGivenName('staff_1')).toBe('Alex');
+    expect(staffGivenName('staff_2')).toBe('Blair');
+    expect(staffGivenName('staff_3')).toBe('Casey');
+    expect(staffGivenName('staff_1')).toBe(staffGivenName('staff_1'));
+    expect(new Set(['staff_1', 'staff_2', 'staff_3', 'staff_4'].map(staffGivenName)).size).toBe(4);
+    expect(staffRowLabel({ id: 'staff_1', role: 'chef' })).toBe('Alex · Chef');
+  });
+
+  it('puts the forecast beside the clock during prep, and shows level progress', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    expect(snap.phase).toBe('prep');
+    expect(clockLabel(snap)).toBe('0:00–5:00');
+    expect(clockLabel(snap).toLowerCase()).not.toContain('guest');
+    expect(forecastLabel(snap.forecastGuests)).toBe('About 12');
+    expect(repProgress(1, 50)).toMatchObject({ text: 'Lv 1 · 50/60' });
+    expect(repProgress(3, 90).text).toBe('Lv 3 · 90/100');
+    expect(formatRemainingSeconds(3.2)).toBe('4s left');
+    expect(formatRemainingSeconds(0)).toBe('finishing');
+  });
+
+  it('disables hiring at the cap and points the last opening at a chef', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const open = staffCapacity(sim.getSnapshot());
+    expect(open).toMatchObject({ count: 3, max: 4, atCap: false });
+    expect(hireLimitCopy(open)).toBeNull();
+    expect(hireSlotHint(sim.getSnapshot(), open)).toMatch(/hire a chef/);
+
+    const cleaner = Object.values(sim.getSnapshot().staff).find((member) => member.role === 'cleaner');
+    expect(cleaner).toBeDefined();
+    expect(sim.dispatch({ type: 'fire_staff', staffId: cleaner!.id }).ok).toBe(true);
+    expect(sim.dispatch({ type: 'hire_staff', role: 'chef' }).ok).toBe(true);
+    const roomForWaiter = staffCapacity(sim.getSnapshot());
+    expect(roomForWaiter).toMatchObject({ count: 3, max: 4, atCap: false });
+    expect(hireSlotHint(sim.getSnapshot(), roomForWaiter)).toBeNull();
+
+    expect(sim.dispatch({ type: 'hire_staff', role: 'waiter' }).ok).toBe(true);
+    const full = staffCapacity(sim.getSnapshot());
+    expect(full.atCap).toBe(true);
+    expect(hireLimitCopy(full)).toBe('Staff limit for level 1 — unlocks more at level 2.');
+    expect(hireSlotHint(sim.getSnapshot(), full)).toBeNull();
+  });
+
+  it('flags stock at 2 or under the open-day forecast', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    expect(stockPressure(snap)).toEqual({ ingredients: false, plates: false });
+    const site = activeSite(snap)!;
+    const lowIngredients = {
+      ...snap,
+      empire: {
+        ...snap.empire,
+        restaurants: {
+          ...snap.empire.restaurants,
+          [site.id]: { ...site, inventory: { ...site.inventory, ingredients: 11, cleanPlates: 5 } },
+        },
+      },
+    };
+    expect(stockPressure(lowIngredients)).toEqual({ ingredients: true, plates: true });
+
+    const duringService = { ...lowIngredients, phase: 'service' as const };
+    expect(stockPressure(duringService)).toEqual({ ingredients: false, plates: false });
+    const siteService = activeSite(duringService)!;
+    const almostOut = {
+      ...duringService,
+      empire: {
+        ...duringService.empire,
+        restaurants: {
+          ...duringService.empire.restaurants,
+          [siteService.id]: { ...siteService, inventory: { ...siteService.inventory, ingredients: 2, cleanPlates: 1 } },
+        },
+      },
+    };
+    expect(stockPressure(almostOut)).toEqual({ ingredients: true, plates: true });
+  });
+
+  it('keeps Inspect closed for prep build taps and opens it while inspecting', () => {
+    expect(shouldAutoOpenInspect(true, 'place')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'move')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'rotate')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'remove')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'inspect')).toBe(true);
+    expect(shouldAutoOpenInspect(true, 'move', 'staff_1')).toBe(true);
+    expect(shouldAutoOpenInspect(false, 'place')).toBe(true);
+  });
+
+  it('labels a seated party and a job in seconds, without raw ids', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    const tableId = Object.keys(activeSite(snap)!.tables).sort(compareIds)[0]!;
+    const party: Party = {
+      id: 'party_9',
+      size: 4,
+      status: 'waiting_food',
+      arrivedTick: 0,
+      tableId,
+      occupyTaskId: null,
+      taskId: null,
+      orderIds: [],
+      servedTick: null,
+      eatUntilTick: null,
+      satisfaction: null,
+      leftTick: null,
+    };
+    const withParty: SimSnapshot = {
+      ...snap,
+      service: {
+        ...snap.service,
+        parties: { party_9: party },
+        work: {
+          task_1: {
+            taskId: 'task_1',
+            kind: 'seat_party',
+            durationTicks: snap.tickHz * 5,
+            elapsedTicks: snap.tickHz,
+            started: true,
+            partyId: party.id,
+            tableId,
+          },
+        },
+      },
+    };
+    expect(partyRows(withParty).map((row) => row.headline)).toEqual(['Table 1 · party of 4']);
+    expect(listServiceTasks(withParty)[0]).toMatchObject({ label: 'Seat party · Table 1', remainingSeconds: 4 });
+    const queued: Party = { ...party, id: 'party_2', tableId: null, status: 'queued', size: 2 };
+    expect(partyRows({ ...snap, service: { ...snap.service, parties: { party_2: queued } } })[0]?.headline).toBe('Party of 2');
+    const order: Order = {
+      id: 'order_1',
+      partyId: party.id,
+      tableId,
+      dish: 'house_special',
+      status: 'preparing',
+      createdTick: 0,
+      reservedIngredients: 1,
+      hasPlate: false,
+      prepped: false,
+      passSlot: null,
+      taskId: null,
+      blocked: 'no_stock',
+      servedTick: null,
+    };
+    expect(orderLine(order)).toBe('House Special · Cooking · out of ingredients');
+  });
+
+  it('keeps jam filtering and speaks it as an aisle, with info separated from urgent', () => {
+    const snap = GameSim.newGame({ seed: 1 }).getSnapshot();
+    const pass = fairnessAlerts({
+      ...snap,
+      service: {
+        ...snap.service,
+        passContents: { slot: 'order_1' } as SimSnapshot['service']['passContents'],
+      },
+    });
+    expect(pass).toEqual([{ id: 'pass', text: '1 dish waiting on the pass', tone: 'info' }]);
+  });
+
+  it('insets side panels on a desktop gap and bottom sheets on a phone', () => {
+    const root = { left: 0, right: 1200, top: 0, bottom: 800, width: 1200, height: 800 };
+    const topbar = { left: 8, right: 1192, top: 8, bottom: 64, width: 1184, height: 56 };
+    const dock = { left: 400, right: 800, top: 720, bottom: 792, width: 400, height: 72 };
+    const prepare = { left: 8, right: 348, top: 200, bottom: 710, width: 340, height: 510 };
+    const inspect = { left: 840, right: 1192, top: 220, bottom: 710, width: 352, height: 490 };
+    expect(hudChromeInsets(root, { topbar, dock, prepare, inspect })).toEqual({
+      left: 360,
+      right: 372,
+      top: 76,
+      bottom: 92,
+    });
+    const collapsed = { left: 8, right: 348, top: 640, bottom: 710, width: 340, height: 70 };
+    const tucked = hudChromeInsets(root, { topbar, dock, prepare: collapsed });
+    expect(tucked.left).toBe(0);
+    expect(tucked.bottom).toBe(172);
+    const phone = { left: 0, right: 400, top: 0, bottom: 800, width: 400, height: 800 };
+    const sheet = { left: 8, right: 392, top: 400, bottom: 700, width: 384, height: 300 };
+    const mobile = hudChromeInsets(phone, { prepare: sheet });
+    expect(mobile.left).toBe(0);
+    expect(mobile.right).toBe(0);
+    expect(mobile.bottom).toBe(412);
   });
 });

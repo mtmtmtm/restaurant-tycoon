@@ -49,5 +49,6 @@ export type SimCommand =
  * `unlock_restaurant` lists every problem in `reasons` (joined in `reason`).
  */
 export type CommandResult =
-  | { ok: true; objectId?: string; staffId?: string; restaurantId?: string }
+  /** `refund`: cash returned by `remove_object`. */
+  | { ok: true; objectId?: string; staffId?: string; restaurantId?: string; refund?: number }
   | { ok: false; reason: string; reasons?: string[] };

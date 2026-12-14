@@ -22,5 +22,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Full-day sims sit near 5s and trip the default when workers share a machine.
+    testTimeout: 20_000,
   },
 });

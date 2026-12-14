@@ -10,7 +10,17 @@ import { compareIds } from '../sim/service';
 import type { SimSnapshot } from '../sim/snapshot';
 import { repairCostOf } from '../sim/wear';
 import { formatCash, ticksToSeconds } from './feedback';
-import { activeSite, roleName, type FloorTool } from './floorModel';
+import {
+  activeSite,
+  hireLimitCopy,
+  hireSlotHint,
+  openDayWarnings,
+  roleName,
+  staffCapacity,
+  staffRowLabel,
+  stockPressure,
+  type FloorTool,
+} from './floorModel';
 import type { FloorTools } from './hooks/useFloorTools';
 
 const TOOLS: readonly { id: FloorTool; label: string }[] = [
@@ -27,16 +37,22 @@ export function PrepPanel({
   snapshot,
   tools,
   dispatch,
+  collapsed,
+  onCollapsedChange,
 }: {
   snapshot: SimSnapshot;
   tools: FloorTools;
   dispatch: (cmd: SimCommand) => void;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const site = activeSite(snapshot);
   const tickHz = snapshot.tickHz;
   const [openSec, setOpenSec] = useState(() => Math.round(ticksToSeconds(snapshot.schedule.openTick, tickHz)));
   const [closeSec, setCloseSec] = useState(() => Math.round(ticksToSeconds(snapshot.schedule.closeTick, tickHz)));
   const [portions, setPortions] = useState(10);
+  /** Warnings the player has already seen and chosen to open past. */
+  const [confirmedWarnings, setConfirmedWarnings] = useState<string | null>(null);
 
   const openTick = secondsToTicks(openSec);
   const closeTick = secondsToTicks(closeSec);
@@ -45,13 +61,47 @@ export function PrepPanel({
   const unlock = canUnlockSecondLocation(snapshot.empire);
   const hireable = (Object.keys(ROLES) as (keyof typeof ROLES)[]).filter((role) => ROLES[role].enabled);
   const restaurants = Object.values(snapshot.empire.restaurants).sort((a, b) => compareIds(a.id, b.id));
+  const warnings = openDayWarnings(snapshot);
+  const warningKey = warnings.join('\n');
+  const confirming = warnings.length > 0 && confirmedWarnings === warningKey;
+  const staffCap = staffCapacity(snapshot);
+  const limitCopy = hireLimitCopy(staffCap);
+  const slotHint = hireSlotHint(snapshot, staffCap);
+  const pressure = stockPressure(snapshot);
   const stations = site
     ? Object.values(site.stations).filter((station) => CATALOG[station.kind].repairCost > 0).sort((a, b) => compareIds(a.id, b.id))
     : [];
 
+  const openDay = () => {
+    if (warnings.length > 0 && !confirming) {
+      setConfirmedWarnings(warningKey);
+      if (collapsed) onCollapsedChange(false);
+      return;
+    }
+    setConfirmedWarnings(null);
+    dispatch({ type: 'open_day' });
+  };
+
   return (
-    <aside className="panel left" aria-label="Preparation">
-      <h2>Prepare</h2>
+    <aside className={collapsed ? 'panel left collapsed' : 'panel left'} aria-label="Preparation">
+      <div className="panel-head">
+        <h2>Prepare</h2>
+        <button
+          type="button"
+          className="btn"
+          aria-expanded={!collapsed}
+          aria-controls="prepare-body"
+          onClick={() => onCollapsedChange(!collapsed)}
+        >
+          {collapsed ? 'Show' : 'Hide'}
+        </button>
+      </div>
+      {collapsed && (
+        <button type="button" className="btn primary open-day" onClick={openDay}>
+          {confirming ? 'Open anyway' : 'Open day'} · about {snapshot.forecastGuests} guests
+        </button>
+      )}
+      <div id="prepare-body" hidden={collapsed}>
       <div className="tool-row" role="toolbar" aria-label="Floor tools">
         {TOOLS.map((item) => (
           <button
@@ -104,18 +154,35 @@ export function PrepPanel({
         </p>
       )}
       {tools.tool === 'rotate' && <p className="hint">Tap furniture to turn it a quarter turn.</p>}
-      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it.</p>}
+      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it. A piece you placed this prep refunds in full; a starter or earlier-day piece refunds half its own price.</p>}
 
-      <button type="button" className="btn primary open-day" onClick={() => dispatch({ type: 'open_day' })}>
-        Open day · about {snapshot.forecastGuests} guests
+      {warnings.length > 0 && (
+        <ul className="reasons" aria-label="Before opening">
+          {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      )}
+      <button type="button" className="btn primary open-day" onClick={openDay}>
+        {confirming ? 'Open anyway' : 'Open day'} · about {snapshot.forecastGuests} guests
       </button>
 
       <details>
-        <summary>Staff</summary>
+        <summary>
+          Staff {staffCap.count}/{staffCap.max}
+          {limitCopy ? ' · full' : ''}
+          {slotHint ? ' · room for a chef' : ''}
+        </summary>
         <div className="stack">
+          {limitCopy && <p className="hint">{limitCopy}</p>}
+          {slotHint && <p className="hint">{slotHint}</p>}
           <div className="tool-row">
             {hireable.map((role) => (
-              <button key={role} type="button" className="btn" onClick={() => dispatch({ type: 'hire_staff', role })}>
+              <button
+                key={role}
+                type="button"
+                className="btn"
+                disabled={staffCap.atCap}
+                onClick={() => dispatch({ type: 'hire_staff', role })}
+              >
                 Hire {roleName(role)} · {formatCash(ROLES[role].wage)}/day
               </button>
             ))}
@@ -123,7 +190,7 @@ export function PrepPanel({
           <ul className="plain">
             {Object.values(snapshot.staff).sort((a, b) => compareIds(a.id, b.id)).map((member) => (
               <li key={member.id}>
-                <span>{roleName(member.role)} · {member.id}</span>
+                <span>{staffRowLabel(member)}</span>
                 <button type="button" className="btn danger" onClick={() => dispatch({ type: 'fire_staff', staffId: member.id })}>
                   Fire
                 </button>
@@ -134,7 +201,10 @@ export function PrepPanel({
       </details>
 
       <details>
-        <summary>Ingredients and repairs</summary>
+        <summary className={pressure.ingredients || pressure.plates ? 'stock-urgent' : undefined}>
+          Ingredients and repairs
+          {(pressure.ingredients || pressure.plates) ? ' · low' : ''}
+        </summary>
         <form
           className="stack"
           onSubmit={(event) => {
@@ -143,8 +213,15 @@ export function PrepPanel({
           }}
         >
           <p>
-            In stock: {site?.inventory.ingredients ?? 0} ingredients, {site?.inventory.cleanPlates ?? 0} clean plates,{' '}
-            {site?.inventory.dirtyPlates ?? 0} dirty.
+            In stock:{' '}
+            <span className={pressure.ingredients ? 'stock-urgent' : undefined}>
+              {site?.inventory.ingredients ?? 0} ingredients{pressure.ingredients ? ' · low' : ''}
+            </span>
+            ,{' '}
+            <span className={pressure.plates ? 'stock-urgent' : undefined}>
+              {site?.inventory.cleanPlates ?? 0} clean plates{pressure.plates ? ' · low' : ''}
+            </span>
+            , {site?.inventory.dirtyPlates ?? 0} dirty.
           </p>
           <label htmlFor="buy-portions">
             Portions at {formatCash(BALANCE.dishBuyPrice)} each
@@ -265,6 +342,7 @@ export function PrepPanel({
           )}
         </div>
       </details>
+      </div>
     </aside>
   );
 }

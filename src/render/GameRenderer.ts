@@ -4,12 +4,15 @@ import {
 import type { SimSnapshot } from '../sim/snapshot';
 import type { Tile } from '../sim/types';
 import { Billboards } from './billboards';
-import { IsoCamera, type IsoView } from './isoCamera';
+import type { FloorToolOverlay } from './floorState';
+import { FloorVisuals } from './floorVisuals';
+import { IsoCamera, type IsoView, type ViewChrome } from './isoCamera';
 import { SEA_GLASS } from './palette';
 import { advancePointerDrag, createPointerDrag, type PointerDrag } from './pointerGesture';
 import { RestaurantScene } from './sceneObjects';
 
 export { POINTER_GESTURE_PX } from './pointerGesture';
+export type { FloorToolOverlay } from './floorState';
 
 const FLOOR = new Plane(new Vector3(0, 1, 0), 0);
 
@@ -17,6 +20,7 @@ interface Surface {
   webgl: WebGLRenderer;
   scene: Scene;
   layout: RestaurantScene;
+  floor: FloorVisuals;
   actors: Billboards;
   resize: ResizeObserver;
   events: AbortController;
@@ -31,6 +35,10 @@ export class GameRenderer {
   private readonly drags = new Map<number, PointerDrag>();
   private surface: Surface | undefined;
   private gridSize: { width: number; height: number } | undefined;
+  private hoveredTile: Tile | null = null;
+  private overlay: FloorToolOverlay | null = null;
+  private lastSnapshot: SimSnapshot | undefined;
+  private lastAlpha = 0;
 
   mount(el: HTMLElement): void {
     this.dispose();
@@ -47,11 +55,17 @@ export class GameRenderer {
 
     const scene = new Scene();
     scene.background = new Color(SEA_GLASS.ground);
-    const sunlight = new DirectionalLight(0xfff5de, 1.75);
-    sunlight.position.set(-3, 8, 5);
+    // Lower ambient + crisp warm directional key + cool sea-glass bounce so cube faces read cleanly.
+    const ambient = new AmbientLight(0xe8f3f1, 0.62);
+    const sunlight = new DirectionalLight(0xfff5de, 1.55);
+    sunlight.position.set(-3.5, 9, 5.5);
+    const bounce = new DirectionalLight(0xcbe5e3, 0.30);
+    bounce.position.set(6, 3, -4);
+
     const layout = new RestaurantScene();
+    const floor = new FloorVisuals();
     const actors = new Billboards();
-    scene.add(new AmbientLight(0xffffff, 1.35), sunlight, layout.root, actors.root);
+    scene.add(ambient, sunlight, bounce, layout.root, floor.root, actors.root);
 
     const events = new AbortController();
     const resizeSurface = () => {
@@ -62,7 +76,7 @@ export class GameRenderer {
       this.draw();
     };
     const resize = new ResizeObserver(resizeSurface);
-    this.surface = { webgl, scene, layout, actors, resize, events };
+    this.surface = { webgl, scene, layout, floor, actors, resize, events };
     this.iso.setView({ pan: { x: 0, y: 0 }, zoom: 1 });
     this.iso.fit(1, 1);
     this.bindControls(canvas, events.signal);
@@ -71,23 +85,38 @@ export class GameRenderer {
     resizeSurface();
   }
 
+  /** Updates selection / active floor-tool state for tile highlights and placement ghost. */
+  setToolOverlay(overlay: FloorToolOverlay | null): void {
+    this.overlay = overlay;
+    if (this.lastSnapshot) this.render(this.lastSnapshot, this.lastAlpha);
+  }
+
   /** Alpha is the fraction of the current tick elapsed, in the range 0–1. */
   render(snapshot: SimSnapshot, alpha: number): void {
     const surface = this.surface;
     if (!surface) return;
+    this.lastSnapshot = snapshot;
+    this.lastAlpha = MathUtils.clamp(alpha, 0, 1);
     const site = snapshot.empire.restaurants[snapshot.empire.activeRestaurantId];
     const grid = site?.grid;
     if (surface.layout.sync(site)) {
       this.iso.fit(grid?.width || 1, grid?.height || 1);
       this.gridSize = grid && { width: grid.width, height: grid.height };
     }
-    surface.actors.sync(snapshot, site, this.iso.camera, MathUtils.clamp(alpha, 0, 1));
+    surface.floor.sync(snapshot, site, this.iso.camera, this.lastAlpha, this.overlay, this.hoveredTile);
+    surface.actors.sync(snapshot, site, this.iso.camera, this.lastAlpha);
     this.draw();
   }
 
   setView(view: IsoView): void {
     this.iso.setView(view);
     this.draw();
+  }
+
+  /** Fit the floor into the gap left by the HUD. Safe to call before mount. */
+  setChrome(chrome: ViewChrome): void {
+    this.iso.setChrome(chrome);
+    if (this.surface) this.draw();
   }
 
   /** Browser client coordinates in, active-grid tile out. Furniture does not intercept the ray. */
@@ -111,11 +140,14 @@ export class GameRenderer {
     if (!surface) return;
     this.surface = undefined;
     this.gridSize = undefined;
+    this.hoveredTile = null;
+    this.lastSnapshot = undefined;
     this.pointers.clear();
     this.drags.clear();
     surface.events.abort();
     surface.resize.disconnect();
     surface.layout.dispose();
+    surface.floor.dispose();
     surface.actors.dispose();
     surface.webgl.dispose();
     surface.webgl.forceContextLoss();
@@ -125,6 +157,13 @@ export class GameRenderer {
   private draw(): void {
     const surface = this.surface;
     if (surface) surface.webgl.render(surface.scene, this.iso.camera);
+  }
+
+  private setHover(next: Tile | null): void {
+    const prev = this.hoveredTile;
+    if (prev?.x === next?.x && prev?.y === next?.y) return;
+    this.hoveredTile = next;
+    if (this.lastSnapshot) this.render(this.lastSnapshot, this.lastAlpha);
   }
 
   private bindControls(canvas: HTMLCanvasElement, signal: AbortSignal): void {
@@ -139,7 +178,12 @@ export class GameRenderer {
     canvas.addEventListener('pointermove', (event) => {
       const point = this.pointers.get(event.pointerId);
       const drag = this.drags.get(event.pointerId);
-      if (!point || !drag) return;
+      if (!point || !drag) {
+        if (event.pointerType === 'mouse' || event.pointerType === 'pen') {
+          this.setHover(this.pickTile(event.clientX, event.clientY));
+        }
+        return;
+      }
       const dx = event.clientX - point.x;
       const dy = event.clientY - point.y;
       let other: Vector2 | undefined;
@@ -153,12 +197,18 @@ export class GameRenderer {
       if (other) {
         const factor = previousDistance > 1 ? point.distanceTo(other) / previousDistance : 1;
         this.iso.drag(dx / 2, dy / 2, factor);
+        this.setHover(null);
         this.draw();
         return;
       }
       if (step.dx === 0 && step.dy === 0) return;
+      this.setHover(null);
       this.iso.drag(step.dx, step.dy);
       this.draw();
+    }, { signal });
+
+    canvas.addEventListener('pointerleave', () => {
+      if (!this.pointers.size) this.setHover(null);
     }, { signal });
 
     const endPointer = (event: PointerEvent) => {

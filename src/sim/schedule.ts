@@ -61,7 +61,10 @@ export function scheduleProblem(s: unknown): string | null {
 
 /**
  * Party sizes summing to the forecast guest count, spread over the window:
- * party i of n arrives at a random tick inside the i-th equal slice.
+ * party i of n arrives at a random tick inside the i-th equal slice. The
+ * first party's draw is squeezed into the slice's first
+ * `firstArrivalMaxSeconds`, so the room is not empty for long after opening
+ * (same rng draws as before, so a plan stays deterministic).
  */
 export function planArrivals(rng: Rng, schedule: DaySchedule, reputation: number): PlannedArrival[] {
   const window = schedule.closeTick - schedule.openTick;
@@ -73,8 +76,12 @@ export function planArrivals(rng: Rng, schedule: DaySchedule, reputation: number
     remaining -= size;
   }
   const slice = window / Math.max(1, sizes.length);
+  const firstSpan = Math.min(slice, secondsToTicks(BALANCE.firstArrivalMaxSeconds));
   return sizes.map((size, i) => ({
-    atTick: Math.min(schedule.closeTick - 1, schedule.openTick + Math.floor(slice * i + rng.next() * slice)),
+    atTick: Math.min(
+      schedule.closeTick - 1,
+      schedule.openTick + Math.floor(slice * i + rng.next() * (i === 0 ? firstSpan : slice)),
+    ),
     size,
   }));
 }
