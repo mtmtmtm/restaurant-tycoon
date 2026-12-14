@@ -6,7 +6,7 @@ import type { Tile } from '../sim/types';
 import { Billboards } from './billboards';
 import type { FloorToolOverlay } from './floorState';
 import { FloorVisuals } from './floorVisuals';
-import { IsoCamera, type IsoView } from './isoCamera';
+import { IsoCamera, type IsoView, type ViewChrome } from './isoCamera';
 import { SEA_GLASS } from './palette';
 import { advancePointerDrag, createPointerDrag, type PointerDrag } from './pointerGesture';
 import { RestaurantScene } from './sceneObjects';
@@ -111,6 +111,12 @@ export class GameRenderer {
   setView(view: IsoView): void {
     this.iso.setView(view);
     this.draw();
+  }
+
+  /** Fit the floor into the gap left by the HUD. Safe to call before mount. */
+  setChrome(chrome: ViewChrome): void {
+    this.iso.setChrome(chrome);
+    if (this.surface) this.draw();
   }
 
   /** Browser client coordinates in, active-grid tile out. Furniture does not intercept the ray. */

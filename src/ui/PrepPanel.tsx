@@ -10,7 +10,17 @@ import { compareIds } from '../sim/service';
 import type { SimSnapshot } from '../sim/snapshot';
 import { repairCostOf } from '../sim/wear';
 import { formatCash, ticksToSeconds } from './feedback';
-import { activeSite, openDayWarnings, roleName, staffCapacity, type FloorTool } from './floorModel';
+import {
+  activeSite,
+  hireLimitCopy,
+  hireSlotHint,
+  openDayWarnings,
+  roleName,
+  staffCapacity,
+  staffRowLabel,
+  stockPressure,
+  type FloorTool,
+} from './floorModel';
 import type { FloorTools } from './hooks/useFloorTools';
 
 const TOOLS: readonly { id: FloorTool; label: string }[] = [
@@ -27,10 +37,14 @@ export function PrepPanel({
   snapshot,
   tools,
   dispatch,
+  collapsed,
+  onCollapsedChange,
 }: {
   snapshot: SimSnapshot;
   tools: FloorTools;
   dispatch: (cmd: SimCommand) => void;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const site = activeSite(snapshot);
   const tickHz = snapshot.tickHz;
@@ -51,13 +65,43 @@ export function PrepPanel({
   const warningKey = warnings.join('\n');
   const confirming = warnings.length > 0 && confirmedWarnings === warningKey;
   const staffCap = staffCapacity(snapshot);
+  const limitCopy = hireLimitCopy(staffCap);
+  const slotHint = hireSlotHint(snapshot, staffCap);
+  const pressure = stockPressure(snapshot);
   const stations = site
     ? Object.values(site.stations).filter((station) => CATALOG[station.kind].repairCost > 0).sort((a, b) => compareIds(a.id, b.id))
     : [];
 
+  const openDay = () => {
+    if (warnings.length > 0 && !confirming) {
+      setConfirmedWarnings(warningKey);
+      if (collapsed) onCollapsedChange(false);
+      return;
+    }
+    setConfirmedWarnings(null);
+    dispatch({ type: 'open_day' });
+  };
+
   return (
-    <aside className="panel left" aria-label="Preparation">
-      <h2>Prepare</h2>
+    <aside className={collapsed ? 'panel left collapsed' : 'panel left'} aria-label="Preparation">
+      <div className="panel-head">
+        <h2>Prepare</h2>
+        <button
+          type="button"
+          className="btn"
+          aria-expanded={!collapsed}
+          aria-controls="prepare-body"
+          onClick={() => onCollapsedChange(!collapsed)}
+        >
+          {collapsed ? 'Show' : 'Hide'}
+        </button>
+      </div>
+      {collapsed && (
+        <button type="button" className="btn primary open-day" onClick={openDay}>
+          {confirming ? 'Open anyway' : 'Open day'} · about {snapshot.forecastGuests} guests
+        </button>
+      )}
+      <div id="prepare-body" hidden={collapsed}>
       <div className="tool-row" role="toolbar" aria-label="Floor tools">
         {TOOLS.map((item) => (
           <button
@@ -117,28 +161,28 @@ export function PrepPanel({
           {warnings.map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
       )}
-      <button
-        type="button"
-        className="btn primary open-day"
-        onClick={() => {
-          // First click with warnings shows them as a confirm step; the second opens.
-          if (warnings.length > 0 && !confirming) {
-            setConfirmedWarnings(warningKey);
-            return;
-          }
-          setConfirmedWarnings(null);
-          dispatch({ type: 'open_day' });
-        }}
-      >
+      <button type="button" className="btn primary open-day" onClick={openDay}>
         {confirming ? 'Open anyway' : 'Open day'} · about {snapshot.forecastGuests} guests
       </button>
 
       <details>
-        <summary>Staff {staffCap.count}/{staffCap.max}</summary>
+        <summary>
+          Staff {staffCap.count}/{staffCap.max}
+          {limitCopy ? ' · full' : ''}
+          {slotHint ? ' · room for a chef' : ''}
+        </summary>
         <div className="stack">
+          {limitCopy && <p className="hint">{limitCopy}</p>}
+          {slotHint && <p className="hint">{slotHint}</p>}
           <div className="tool-row">
             {hireable.map((role) => (
-              <button key={role} type="button" className="btn" onClick={() => dispatch({ type: 'hire_staff', role })}>
+              <button
+                key={role}
+                type="button"
+                className="btn"
+                disabled={staffCap.atCap}
+                onClick={() => dispatch({ type: 'hire_staff', role })}
+              >
                 Hire {roleName(role)} · {formatCash(ROLES[role].wage)}/day
               </button>
             ))}
@@ -146,7 +190,7 @@ export function PrepPanel({
           <ul className="plain">
             {Object.values(snapshot.staff).sort((a, b) => compareIds(a.id, b.id)).map((member) => (
               <li key={member.id}>
-                <span>{roleName(member.role)} · {member.id}</span>
+                <span>{staffRowLabel(member)}</span>
                 <button type="button" className="btn danger" onClick={() => dispatch({ type: 'fire_staff', staffId: member.id })}>
                   Fire
                 </button>
@@ -157,7 +201,10 @@ export function PrepPanel({
       </details>
 
       <details>
-        <summary>Ingredients and repairs</summary>
+        <summary className={pressure.ingredients || pressure.plates ? 'stock-urgent' : undefined}>
+          Ingredients and repairs
+          {(pressure.ingredients || pressure.plates) ? ' · low' : ''}
+        </summary>
         <form
           className="stack"
           onSubmit={(event) => {
@@ -166,8 +213,15 @@ export function PrepPanel({
           }}
         >
           <p>
-            In stock: {site?.inventory.ingredients ?? 0} ingredients, {site?.inventory.cleanPlates ?? 0} clean plates,{' '}
-            {site?.inventory.dirtyPlates ?? 0} dirty.
+            In stock:{' '}
+            <span className={pressure.ingredients ? 'stock-urgent' : undefined}>
+              {site?.inventory.ingredients ?? 0} ingredients{pressure.ingredients ? ' · low' : ''}
+            </span>
+            ,{' '}
+            <span className={pressure.plates ? 'stock-urgent' : undefined}>
+              {site?.inventory.cleanPlates ?? 0} clean plates{pressure.plates ? ' · low' : ''}
+            </span>
+            , {site?.inventory.dirtyPlates ?? 0} dirty.
           </p>
           <label htmlFor="buy-portions">
             Portions at {formatCash(BALANCE.dishBuyPrice)} each
@@ -288,6 +342,7 @@ export function PrepPanel({
           )}
         </div>
       </details>
+      </div>
     </aside>
   );
 }

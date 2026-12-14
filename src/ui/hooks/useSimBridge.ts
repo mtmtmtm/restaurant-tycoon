@@ -9,6 +9,7 @@ import { BALANCE } from '../../config/balance';
 import { Autosaver } from '../../persistence/autosave';
 import { getDefaultStore, type LocalStore } from '../../persistence/localStore';
 import { GameRenderer, type FloorToolOverlay } from '../../render/GameRenderer';
+import type { ViewChrome } from '../../render/isoCamera';
 import type { CommandResult, SimCommand } from '../../sim/commands';
 import { GameSim } from '../../sim/GameSim';
 import type { SimSnapshot } from '../../sim/snapshot';
@@ -41,6 +42,8 @@ export interface SimBridge {
   pickTile: (clientX: number, clientY: number) => Tile | null;
   resetView: () => void;
   setFloorOverlay: (overlay: FloorToolOverlay | null) => void;
+  /** Pixels of HUD covering the floor. The camera fits into the rest. */
+  setChrome: (chrome: ViewChrome) => void;
 }
 
 function freshSeed(): number {
@@ -56,6 +59,7 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
   const storeRef = useRef<LocalStore | null>(null);
   const rendererRef = useRef<GameRenderer | null>(null);
   const overlayRef = useRef<FloorToolOverlay | null>(null);
+  const chromeRef = useRef<ViewChrome>({ left: 0, right: 0, top: 0, bottom: 0 });
   const snapRef = useRef<SimSnapshot | null>(null);
   const pausedRef = useRef(false);
   const speedRef = useRef(1);
@@ -195,6 +199,7 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     let renderer: GameRenderer | null = null;
     try {
       renderer = new GameRenderer();
+      renderer.setChrome(chromeRef.current);
       renderer.mount(el);
       renderer.setToolOverlay(overlayRef.current);
       rendererRef.current = renderer;
@@ -333,6 +338,11 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     rendererRef.current?.setToolOverlay(overlay);
   }, []);
 
+  const setChrome = useCallback((chrome: ViewChrome) => {
+    chromeRef.current = chrome;
+    rendererRef.current?.setChrome(chrome);
+  }, []);
+
   return {
     screen,
     hasSave,
@@ -355,5 +365,6 @@ export function useSimBridge(host: RefObject<HTMLDivElement | null>): SimBridge 
     pickTile,
     resetView,
     setFloorOverlay,
+    setChrome,
   };
 }

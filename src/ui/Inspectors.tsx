@@ -5,28 +5,38 @@ import { isTableKind } from '../sim/layout';
 import type { SimCommand } from '../sim/commands';
 import type { SimSnapshot } from '../sim/snapshot';
 import { repairCostOf } from '../sim/wear';
-import { formatCash, formatSatisfaction } from './feedback';
+import { formatCash, formatRemainingSeconds, formatSatisfaction } from './feedback';
 import {
   activeSite,
   fairnessAlerts,
   inspectTile,
   listServiceTasks,
+  orderLine,
   partyRows,
+  partyStatusLabel,
   roleName,
   staffChoice,
+  staffGivenName,
   staffOnDuty,
+  staffRowLabel,
+  tableIndex,
   type TaskChoice,
 } from './floorModel';
+import { partyPayment } from '../sim/parties';
 import type { FloorTools } from './hooks/useFloorTools';
 
 export function Inspectors({
   snapshot,
   tools,
   dispatch,
+  collapsed,
+  onCollapsedChange,
 }: {
   snapshot: SimSnapshot;
   tools: FloorTools;
   dispatch: (cmd: SimCommand) => void;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
 }) {
   const site = activeSite(snapshot);
   const selection = tools.selection;
@@ -51,13 +61,29 @@ export function Inspectors({
   }, [selection]);
 
   const chosen = tasks.find((task) => task.taskId === taskId) ?? null;
+  const urgent = alerts.filter((alert) => alert.tone === 'urgent').length;
+  const tables = tableIndex(snapshot);
+  const bill = party ? partyPayment(party, snapshot.service.orders) : null;
+  const chosenStaff = staffId ? snapshot.staff[staffId] : undefined;
 
   return (
-    <aside className="panel right" aria-label="Inspector">
-      <h2>Inspect</h2>
+    <aside className={collapsed ? 'panel right collapsed' : 'panel right'} aria-label="Inspector">
+      <div className="panel-head">
+        <h2>Inspect</h2>
+        <button
+          type="button"
+          className="btn"
+          aria-expanded={!collapsed}
+          aria-controls="inspect-body"
+          onClick={() => onCollapsedChange(!collapsed)}
+        >
+          {collapsed ? (urgent > 0 ? `Show · ${urgent}` : 'Show') : 'Hide'}
+        </button>
+      </div>
+      <div id="inspect-body" hidden={collapsed}>
       {alerts.length > 0 && (
         <ul className="alerts">
-          {alerts.map((alert) => <li key={alert.id}>{alert.text}</li>)}
+          {alerts.map((alert) => <li key={alert.id} className={alert.tone}>{alert.text}</li>)}
         </ul>
       )}
       {tile ? (
@@ -85,13 +111,17 @@ export function Inspectors({
               )}
               {table && (
                 <p>
+                  {tables.get(table.id) ? `Table ${tables.get(table.id)} · ` : ''}
                   {table.seatCount} seats
                   {table.dirty ? ' · dirty' : ''}
                   {table.plates > 0 ? ` · ${table.plates} plates` : ''}
                 </p>
               )}
               {party && (
-                <p>Party of {party.size} · {party.status.replaceAll('_', ' ')}</p>
+                <p>Party of {party.size} · {partyStatusLabel(party.status)}</p>
+              )}
+              {bill && bill.served > 0 && (
+                <p>Bill {formatCash(bill.revenue)} · tip {formatCash(bill.tip)}</p>
               )}
             </>
           )}
@@ -99,7 +129,7 @@ export function Inspectors({
             <ul className="plain">
               {tile.staffIds.map((id) => {
                 const member = snapshot.staff[id];
-                return <li key={id}>{member ? `${roleName(member.role)} · ${member.id}` : id}</li>;
+                return <li key={id}>{member ? staffRowLabel(member) : id}</li>;
               })}
             </ul>
           )}
@@ -120,7 +150,7 @@ export function Inspectors({
                   aria-expanded={openParty === partyRow.id}
                   onClick={() => setOpenParty((current) => (current === partyRow.id ? null : partyRow.id))}
                 >
-                  Party of {partyRow.size} · {partyRow.statusLabel}
+                  {partyRow.headline} · {partyRow.statusLabel}
                   {partyRow.patienceLeft !== null ? ` · ${Math.ceil(partyRow.patienceLeft)}s` : ''}
                 </button>
                 {openParty === partyRow.id && (
@@ -140,10 +170,7 @@ export function Inspectors({
                     {partyRow.orders.length === 0 && <p>No order yet.</p>}
                     <ul className="reasons">
                       {partyRow.orders.map((order) => (
-                        <li key={order.id}>
-                          {order.status}
-                          {order.blocked ? ` · blocked: ${order.blocked.replaceAll('_', ' ')}` : ''}
-                        </li>
+                        <li key={order.id}>{orderLine(order)}</li>
                       ))}
                     </ul>
                   </div>
@@ -167,8 +194,7 @@ export function Inspectors({
                 else setStaffId(member.id);
               }}
             >
-              {roleName(member.role)} · {member.id}
-              {member.tile ? ` · (${member.tile.x}, ${member.tile.y})` : ''}
+              {staffRowLabel(member)}
               {member.travel ? ' · walking' : ''}
             </button>
           </li>
@@ -197,7 +223,7 @@ export function Inspectors({
               if (staffId && taskId) dispatch({ type: 'reassign_staff', staffId, taskId });
             }}
           >
-            Reassign {staffId ? roleName(snapshot.staff[staffId]?.role ?? 'waiter') : 'staff'}
+            Reassign {chosenStaff ? staffGivenName(chosenStaff.id) : 'staff'}
             {chosen ? ` to ${chosen.label}` : ''}
           </button>
           <form
@@ -225,6 +251,7 @@ export function Inspectors({
           </form>
         </>
       )}
+      </div>
     </aside>
   );
 }
@@ -232,7 +259,7 @@ export function Inspectors({
 function travelerName(snapshot: SimSnapshot, task: TaskChoice): string | null {
   if (!task.travelerId) return null;
   const member = snapshot.staff[task.travelerId];
-  return member ? roleName(member.role) : task.travelerId;
+  return member ? staffGivenName(member.id) : task.travelerId;
 }
 
 function TaskButton({
@@ -252,7 +279,7 @@ function TaskButton({
       <span>{task.label}</span>
       <span>{roleName(task.role)}{staffName ? ` · ${staffName} walking` : ''}</span>
       <span>
-        {task.elapsedTicks}/{task.durationTicks}
+        {formatRemainingSeconds(task.remainingSeconds)}
         {warning ? ` · ${warning}` : ''}
       </span>
       <progress value={task.elapsedTicks} max={Math.max(1, task.durationTicks)} />

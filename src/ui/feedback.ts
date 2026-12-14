@@ -98,8 +98,24 @@ export function phaseLabel(phase: SimPhase): string {
   }
 }
 
+/** Guest forecast for the Forecast stat. Kept off the Clock label. */
+export function forecastLabel(guests: number): string {
+  return `About ${guests}`;
+}
+
+/** Whole seconds left on a job, for the inspector. `finishing` when the timer has run out. */
+export function formatRemainingSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds)) return '—';
+  const left = Math.max(0, Math.ceil(seconds));
+  return left === 0 ? 'finishing' : `${left}s left`;
+}
+
 export function clockLabel(snapshot: SimSnapshot): string {
-  if (snapshot.phase === 'prep') return `About ${snapshot.forecastGuests} guests`;
+  if (snapshot.phase === 'prep') {
+    const open = formatSimClock(snapshot.schedule.openTick, snapshot.tickHz);
+    const close = formatSimClock(snapshot.schedule.closeTick, snapshot.tickHz);
+    return `${open}–${close}`;
+  }
   if (snapshot.phase === 'summary') return 'Day complete';
   const clock = snapshot.serviceClock;
   if (!clock || clock.closing || snapshot.phase === 'closing') return 'Closing';
