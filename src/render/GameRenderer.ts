@@ -1,5 +1,6 @@
 import {
-  AmbientLight, Color, DirectionalLight, MathUtils, Plane, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
+  AmbientLight, CanvasTexture, Color, DirectionalLight, MathUtils, NearestFilter,
+  Plane, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import type { SimSnapshot } from '../sim/snapshot';
 import type { Tile } from '../sim/types';
@@ -15,10 +16,66 @@ export { POINTER_GESTURE_PX } from './pointerGesture';
 export type { FloorToolOverlay } from './floorState';
 
 const FLOOR = new Plane(new Vector3(0, 1, 0), 0);
+const PIXEL_SCALE = 0.5;
+const MIN_LOGICAL_DIM = 320;
+const MAX_LOGICAL_DIM = 1024;
+const PAPER_TILE_SIZE = 128;
+
+/** Computes a crisp ~0.5x CSS pixel-art backing scale clamped sensibly for small/4K viewports. */
+function computePixelScale(width: number, height: number): number {
+  const longest = Math.max(width, height, 1);
+  const minScale = Math.min(1, MIN_LOGICAL_DIM / longest);
+  const maxScale = Math.min(1, MAX_LOGICAL_DIM / longest);
+  return MathUtils.clamp(PIXEL_SCALE, minScale, Math.max(minScale, maxScale));
+}
+
+/**
+ * Builds Picture P's tiled `#dfefec` sea-glass paper backdrop with deterministic
+ * `#d5e8e4` 1x1 / 2x1 paper-grain flecks (same LCG rhythm as art-style-samples-codex-chibi.html).
+ */
+function createPaperGrainTexture(): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = PAPER_TILE_SIZE;
+  canvas.height = PAPER_TILE_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = SEA_GLASS.ground;
+  ctx.fillRect(0, 0, PAPER_TILE_SIZE, PAPER_TILE_SIZE);
+
+  let seed = 48271;
+  const noise = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+
+  ctx.fillStyle = SEA_GLASS.grain;
+  // Density matches 600 flecks over 286x180 in the Picture P reference (~1.2% coverage).
+  const fleckCount = 210;
+  for (let i = 0; i < fleckCount; i++) {
+    const x = Math.floor(noise() * PAPER_TILE_SIZE);
+    const y = Math.floor(noise() * PAPER_TILE_SIZE);
+    const w = i % 5 === 0 ? 2 : 1;
+    ctx.fillRect(x, y, 1, 1);
+    if (w === 2) ctx.fillRect((x + 1) % PAPER_TILE_SIZE, y, 1, 1);
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.generateMipmaps = false;
+  texture.minFilter = NearestFilter;
+  texture.magFilter = NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 interface Surface {
   webgl: WebGLRenderer;
   scene: Scene;
+  paperBg: CanvasTexture | null;
   layout: RestaurantScene;
   floor: FloorVisuals;
   actors: Billboards;
@@ -42,25 +99,30 @@ export class GameRenderer {
 
   mount(el: HTMLElement): void {
     this.dispose();
-    const webgl = new WebGLRenderer({ antialias: true });
-    webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Crisp pixel-art WebGL pass: no MSAA, integer logical backing buffer upscaled with pixelated CSS.
+    const webgl = new WebGLRenderer({ antialias: false });
+    webgl.setPixelRatio(1);
     const canvas = webgl.domElement;
     canvas.style.display = 'block';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
+    canvas.style.imageRendering = 'pixelated';
+    canvas.style.backgroundColor = SEA_GLASS.ground;
     canvas.style.touchAction = 'none';
     canvas.style.cursor = 'grab';
     canvas.setAttribute('aria-label', 'Isometric restaurant floor');
     canvas.setAttribute('role', 'img');
 
     const scene = new Scene();
-    scene.background = new Color(SEA_GLASS.ground);
-    // Lower ambient + crisp warm directional key + cool sea-glass bounce so cube faces read cleanly.
-    const ambient = new AmbientLight(0xe8f3f1, 0.62);
-    const sunlight = new DirectionalLight(0xfff5de, 1.55);
-    sunlight.position.set(-3.5, 9, 5.5);
-    const bounce = new DirectionalLight(0xcbe5e3, 0.30);
-    bounce.position.set(6, 3, -4);
+    const paperBg = createPaperGrainTexture();
+    scene.background = paperBg ?? new Color(SEA_GLASS.ground);
+
+    // Picture P 3-step isometric lighting: warm sunlit top (~100%), mid left/front (~78%), cool sea-glass side (~60%).
+    const ambient = new AmbientLight(0xdff0ed, 0.56);
+    const sunlight = new DirectionalLight(0xfff4d8, 1.82);
+    sunlight.position.set(-3.4, 8.2, 4.6);
+    const bounce = new DirectionalLight(0xbcdbd8, 0.28);
+    bounce.position.set(6.5, 2.5, -4.5);
 
     const layout = new RestaurantScene();
     const floor = new FloorVisuals();
@@ -71,12 +133,19 @@ export class GameRenderer {
     const resizeSurface = () => {
       const { width, height } = el.getBoundingClientRect();
       if (!width || !height) return;
+      // IsoCamera uses CSS pixels so HUD chrome insets and pointer raycasting stay 100% accurate.
       this.iso.resize(width, height);
-      webgl.setSize(width, height, false);
+      const scale = computePixelScale(width, height);
+      const bufW = Math.max(1, Math.round(width * scale));
+      const bufH = Math.max(1, Math.round(height * scale));
+      webgl.setSize(bufW, bufH, false);
+      if (paperBg) {
+        paperBg.repeat.set(bufW / PAPER_TILE_SIZE, bufH / PAPER_TILE_SIZE);
+      }
       this.draw();
     };
     const resize = new ResizeObserver(resizeSurface);
-    this.surface = { webgl, scene, layout, floor, actors, resize, events };
+    this.surface = { webgl, scene, paperBg, layout, floor, actors, resize, events };
     this.iso.setView({ pan: { x: 0, y: 0 }, zoom: 1 });
     this.iso.fit(1, 1);
     this.bindControls(canvas, events.signal);
@@ -146,6 +215,7 @@ export class GameRenderer {
     this.drags.clear();
     surface.events.abort();
     surface.resize.disconnect();
+    surface.paperBg?.dispose();
     surface.layout.dispose();
     surface.floor.dispose();
     surface.actors.dispose();
