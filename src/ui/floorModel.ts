@@ -26,6 +26,19 @@ export interface FloorToolState {
 
 export type HudPanel = 'prepare' | 'inspect';
 
+/**
+ * A new selection opens Inspect only while the player is inspecting.
+ * Prep place, move, rotate, and remove taps leave a hidden Inspect closed.
+ * Picking a staff member by name still opens it.
+ */
+export function shouldAutoOpenInspect(
+  showBuild: boolean,
+  tool: FloorTool,
+  explicitStaffId?: string,
+): boolean {
+  return !showBuild || tool === 'inspect' || Boolean(explicitStaffId);
+}
+
 export interface TileInspection {
   tile: Tile;
   objectId?: string;
@@ -230,15 +243,16 @@ export interface StockPressure {
   plates: boolean;
 }
 
-/** True when a count is down to 2, or already under the pre-open threshold for the forecast. */
+/** Down to 2 in any phase. Under the day's forecast only during prep, before guests arrive. */
 export function stockPressure(snapshot: SimSnapshot): StockPressure {
   const site = activeSite(snapshot);
   if (!site) return { ingredients: false, plates: false };
   const guests = snapshot.forecastGuests;
   const { ingredients, cleanPlates } = site.inventory;
+  const prep = snapshot.phase === 'prep';
   return {
-    ingredients: ingredients <= 2 || ingredients < guests,
-    plates: cleanPlates <= 2 || cleanPlates < Math.ceil(guests / 2),
+    ingredients: ingredients <= 2 || (prep && ingredients < guests),
+    plates: cleanPlates <= 2 || (prep && cleanPlates < Math.ceil(guests / 2)),
   };
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { commandMessages, cashStatus, clockLabel, forecastLabel, formatCash, phaseLabel } from './feedback';
-import { activeSite, fairnessAlerts, repProgress, stockPressure } from './floorModel';
+import { activeSite, fairnessAlerts, repProgress, shouldAutoOpenInspect, stockPressure } from './floorModel';
 import { hudChromeInsets, type Box } from './hudChrome';
 import type { FloorTools } from './hooks/useFloorTools';
 import type { SimBridge } from './hooks/useSimBridge';
@@ -64,6 +64,8 @@ export function Hud({ bridge, tools }: { bridge: SimBridge; tools: FloorTools })
   const selectionId = tools.selection
     ? `${tools.selection.tile.x},${tools.selection.tile.y},${tools.selection.explicitStaffId ?? tools.selection.objectId ?? ''}`
     : '';
+  const phase = snapshot?.phase;
+  const showBuild = phase === 'prep';
 
   useEffect(() => {
     try {
@@ -79,10 +81,10 @@ export function Hud({ bridge, tools }: { bridge: SimBridge; tools: FloorTools })
       return;
     }
     seenSelection.current = selectionId;
+    if (!shouldAutoOpenInspect(showBuild, tools.tool, tools.selection?.explicitStaffId)) return;
     setCollapse((current) => (current.inspect ? { ...current, inspect: false } : current));
-  }, [selectionId]);
+  }, [selectionId, showBuild, tools.tool, tools.selection?.explicitStaffId]);
 
-  const phase = snapshot?.phase;
   useEffect(() => {
     if (!phase) return;
     setCollapse((current) => {
@@ -93,7 +95,6 @@ export function Hud({ bridge, tools }: { bridge: SimBridge; tools: FloorTools })
     });
   }, [phase]);
 
-  const showBuild = phase === 'prep';
   useLayoutEffect(() => {
     const rootEl = hudRef.current?.closest('.app');
     if (!(rootEl instanceof HTMLElement)) return;

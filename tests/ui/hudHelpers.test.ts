@@ -26,6 +26,7 @@ import {
   partyRows,
   repProgress,
   resolveFloorTap,
+  shouldAutoOpenInspect,
   staffCapacity,
   staffChoice,
   staffGivenName,
@@ -454,6 +455,31 @@ describe('HUD labels, hire cap, and camera insets (P3 polish)', () => {
       },
     };
     expect(stockPressure(lowIngredients)).toEqual({ ingredients: true, plates: true });
+
+    const duringService = { ...lowIngredients, phase: 'service' as const };
+    expect(stockPressure(duringService)).toEqual({ ingredients: false, plates: false });
+    const siteService = activeSite(duringService)!;
+    const almostOut = {
+      ...duringService,
+      empire: {
+        ...duringService.empire,
+        restaurants: {
+          ...duringService.empire.restaurants,
+          [siteService.id]: { ...siteService, inventory: { ...siteService.inventory, ingredients: 2, cleanPlates: 1 } },
+        },
+      },
+    };
+    expect(stockPressure(almostOut)).toEqual({ ingredients: true, plates: true });
+  });
+
+  it('keeps Inspect closed for prep build taps and opens it while inspecting', () => {
+    expect(shouldAutoOpenInspect(true, 'place')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'move')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'rotate')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'remove')).toBe(false);
+    expect(shouldAutoOpenInspect(true, 'inspect')).toBe(true);
+    expect(shouldAutoOpenInspect(true, 'move', 'staff_1')).toBe(true);
+    expect(shouldAutoOpenInspect(false, 'place')).toBe(true);
   });
 
   it('labels a seated party and a job in seconds, without raw ids', () => {
