@@ -158,10 +158,10 @@ export const BALANCE = {
 
   // --- Furniture resale -----------------------------------------------------
   /**
-   * pin (P2 polish): removing furniture in prep refunds its catalog cost in
-   * full up to what was spent on furniture since this prep began (undoing a
-   * same-day purchase is free), and `removeResaleFraction` of the rest
-   * (selling starter or earlier-day furniture returns half).
+   * pin (P2 polish): removing a piece placed during this prep refunds its
+   * catalog cost in full (undoing the purchase). Removing any other piece
+   * (starter or earlier-day) returns `removeResaleFraction` of its own cost,
+   * whatever else was bought this prep.
    */
   removeResaleFraction: 0.5,
 

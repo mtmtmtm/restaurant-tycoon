@@ -220,20 +220,25 @@ export class GameSim {
     if (!canSpend(this.empire, cost)) return { ok: false, reason: `not enough cash (costs $${cost})` };
     const placed = applyLayoutCommand(this, cmd);
     if (placed.ok && !spendFor(this, cost, 'furniture')) throw new Error('placeObject: spend failed after check');
+    if (placed.ok && placed.objectId !== undefined) this.ledger.boughtThisPrep.push(placed.objectId);
     return placed;
   }
 
   /**
-   * Removes furniture and refunds it (`furnitureRefund`): the catalog cost in
-   * full up to this prep's furniture spend, `removeResaleFraction` of the rest.
-   * The refunded same-day part comes off the ledger's furniture cost.
+   * Removes furniture and refunds it (`furnitureRefund`): a piece placed this
+   * prep (`ledger.boughtThisPrep`) refunds its catalog cost in full and comes
+   * off the ledger's furniture spend; any other piece is resold at
+   * `removeResaleFraction` and the ledger is left alone.
    */
   private removeObject(cmd: Extract<SimCommand, { type: 'remove_object' }>): CommandResult {
     const obj = this.state.phase === 'prep' ? getObject(activeRestaurant(this), cmd.objectId) : undefined;
     const removed = applyLayoutCommand(this, cmd);
     if (!removed.ok || !obj) return removed;
-    const refund = furnitureRefund(CATALOG[obj.kind].cost, this.ledger.costs.furniture);
-    this.ledger.costs.furniture -= refund.undone;
+    const bought = this.ledger.boughtThisPrep;
+    const boughtAt = bought.indexOf(obj.id);
+    if (boughtAt !== -1) bought.splice(boughtAt, 1);
+    const refund = furnitureRefund(CATALOG[obj.kind].cost, boughtAt !== -1);
+    this.ledger.costs.furniture = Math.max(0, this.ledger.costs.furniture - refund.undone);
     recordSale(this.empire, refund.total);
     return { ...removed, refund: refund.total };
   }
@@ -397,6 +402,8 @@ export class GameSim {
     if (next.ledger === undefined) next.ledger = createLedger(next.empire as EmpireState);
     else {
       normalizeLedgerCosts(next.ledger);
+      // Ledgers saved before per-piece refunds: nothing counts as bought this prep (resale only).
+      next.ledger.boughtThisPrep ??= [];
       if (!isValidLedger(next.ledger)) throw new Error('GameSim.load: ledger is invalid');
     }
     next.lastSummary ??= null;

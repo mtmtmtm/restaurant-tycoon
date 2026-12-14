@@ -86,11 +86,67 @@ describe('furniture refund on remove', () => {
     expect(sim.ledger.costs.furniture).toBe(0);
   });
 
-  it('splits a refund between today’s spend and resale', () => {
-    expect(furnitureRefund(100, 0)).toEqual({ total: 50, undone: 0 });
-    expect(furnitureRefund(100, 100)).toEqual({ total: 100, undone: 100 });
-    expect(furnitureRefund(100, 60)).toEqual({ total: 80, undone: 60 });
-    expect(furnitureRefund(25, 0)).toEqual({ total: 12, undone: 0 });
+  it('buying a cooker then removing the starter cooker refunds only half the starter', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const cash = sim.empire.cash;
+    const cost = CATALOG.cooker.cost;
+    const starter = Object.values(activeRestaurant(sim).objects).find((o) => o.kind === 'cooker')!;
+    const placed = sim.dispatch({ type: 'place_object', kind: 'cooker', origin: { x: 11, y: 6 } });
+    expect(placed.ok).toBe(true);
+    const boughtId = (placed as { objectId: string }).objectId;
+    expect(sim.empire.cash).toBe(cash - cost);
+    expect(sim.ledger.costs.furniture).toBe(cost);
+
+    const resale = Math.floor(cost * BALANCE.removeResaleFraction);
+    expect(sim.dispatch({ type: 'remove_object', objectId: starter.id })).toEqual({ ok: true, refund: resale });
+    expect(sim.empire.cash).toBe(cash - cost + resale);
+    expect(sim.empire.cash).not.toBe(cash);
+    expect(sim.ledger.costs.furniture).toBe(cost); // the purchase stays on the ledger
+    expect(activeRestaurant(sim).objects[boughtId]?.kind).toBe('cooker'); // new cooker kept
+
+    // Undoing the purchase itself is still a full refund.
+    expect(sim.dispatch({ type: 'remove_object', objectId: boughtId })).toEqual({ ok: true, refund: cost });
+    expect(sim.ledger.costs.furniture).toBe(0);
+    expect(sim.empire.cash).toBe(cash + resale);
+  });
+
+  it('a piece bought on an earlier day resells at half', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const placed = sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 11, y: 6 } });
+    const objectId = (placed as { objectId: string }).objectId;
+    expect(sim.dispatch({ type: 'open_day' }).ok).toBe(true);
+    while (sim.phase !== 'summary') sim.step(20);
+    expect(sim.dispatch({ type: 'next_day' }).ok).toBe(true);
+    expect(sim.ledger.boughtThisPrep).toEqual([]);
+    const cash = sim.empire.cash;
+    const resale = Math.floor(CATALOG.decor.cost * BALANCE.removeResaleFraction);
+    expect(sim.dispatch({ type: 'remove_object', objectId })).toEqual({ ok: true, refund: resale });
+    expect(sim.empire.cash).toBe(cash + resale);
+    expect(sim.ledger.costs.furniture).toBe(0);
+  });
+
+  it('same-prep purchases survive save/load; old ledgers load with none', () => {
+    const sim = GameSim.newGame({ seed: 1 });
+    const placed = sim.dispatch({ type: 'place_object', kind: 'decor', origin: { x: 11, y: 6 } });
+    const objectId = (placed as { objectId: string }).objectId;
+    const saved = sim.serialize();
+    const reloaded = GameSim.newGame({ seed: 2 });
+    reloaded.load(saved);
+    expect(reloaded.dispatch({ type: 'remove_object', objectId })).toEqual({ ok: true, refund: CATALOG.decor.cost });
+
+    const { boughtThisPrep: _dropped, ...oldLedger } = saved.ledger;
+    const legacy = GameSim.newGame({ seed: 2 });
+    legacy.load({ ...saved, ledger: oldLedger });
+    expect(legacy.ledger.boughtThisPrep).toEqual([]);
+    const resale = Math.floor(CATALOG.decor.cost * BALANCE.removeResaleFraction);
+    expect(legacy.dispatch({ type: 'remove_object', objectId })).toEqual({ ok: true, refund: resale });
+  });
+
+  it('refunds per piece: full if bought this prep, else resale', () => {
+    expect(furnitureRefund(100, false)).toEqual({ total: 50, undone: 0 });
+    expect(furnitureRefund(100, true)).toEqual({ total: 100, undone: 100 });
+    expect(furnitureRefund(25, false)).toEqual({ total: 12, undone: 0 });
+    expect(furnitureRefund(25, true)).toEqual({ total: 25, undone: 25 });
   });
 
   it('a refused remove refunds nothing', () => {

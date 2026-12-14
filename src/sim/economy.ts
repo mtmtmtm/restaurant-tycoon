@@ -116,6 +116,12 @@ export interface DayLedger {
   reputationAtOpen: number;
   /** Level when the doors opened. */
   levelAtOpen: number;
+  /**
+   * Ids of furniture placed during this prep and still on the floor. Only
+   * these refund in full on remove; anything else (starter or earlier-day
+   * pieces) is resold at `removeResaleFraction`. Cleared with the ledger.
+   */
+  boughtThisPrep: string[];
 }
 
 export function createLedger(empire: EmpireState): DayLedger {
@@ -123,6 +129,7 @@ export function createLedger(empire: EmpireState): DayLedger {
     costs: { wages: 0, ingredients: 0, repairs: 0, furniture: 0, expansion: 0 },
     reputationAtOpen: empire.sharedReputation,
     levelAtOpen: empire.restaurantLevel,
+    boughtThisPrep: [],
   };
 }
 
@@ -139,17 +146,16 @@ export function spendFor(host: LedgerHost, amount: number, category: CostCategor
 }
 
 /**
- * Refund for removing a piece that cost `cost`: in full up to `spentToday`
- * (this prep's furniture spend, so undoing a purchase is free), and
- * `removeResaleFraction` of any remainder (starter or earlier-day pieces),
- * rounded down to whole dollars. `undone` is the part that reverses today's
- * spend (taken off the ledger); `total` is what goes back into cash.
+ * Refund for removing one piece that cost `cost`. A piece bought during this
+ * prep refunds in full (undoing the purchase): `undone` is that amount, to be
+ * taken off the ledger's furniture spend. Any other piece (starter or
+ * earlier-day) is resold at `removeResaleFraction`, rounded down, and leaves
+ * the ledger alone (`undone` 0). `total` is what goes back into cash.
  */
-export function furnitureRefund(cost: number, spentToday: number): { total: number; undone: number } {
+export function furnitureRefund(cost: number, boughtThisPrep: boolean): { total: number; undone: number } {
   if (!isAmount(cost)) return { total: 0, undone: 0 };
-  const undone = Math.min(cost, isAmount(spentToday) ? spentToday : 0);
-  const resale = Math.floor((cost - undone) * BALANCE.removeResaleFraction);
-  return { total: undone + resale, undone };
+  if (boughtThisPrep) return { total: cost, undone: cost };
+  return { total: Math.floor(cost * BALANCE.removeResaleFraction), undone: 0 };
 }
 
 export interface DaySummary {
@@ -184,8 +190,8 @@ export interface DaySummary {
 /** Cost record as earlier saves wrote it: categories added later may be missing. */
 export type LoadableCosts = Omit<Record<CostCategory, number>, 'expansion'> & { expansion?: number };
 
-/** A ledger from an earlier save (see `LoadableCosts`). */
-export type LoadableDayLedger = Omit<DayLedger, 'costs'> & { costs: LoadableCosts };
+/** A ledger from an earlier save (see `LoadableCosts`); `boughtThisPrep` may be missing → []. */
+export type LoadableDayLedger = Omit<DayLedger, 'costs' | 'boughtThisPrep'> & { costs: LoadableCosts; boughtThisPrep?: string[] };
 
 /** A day summary from an earlier save (see `LoadableCosts`); `tips` may be missing → 0. */
 export type LoadableDaySummary = Omit<DaySummary, 'costs' | 'tips'> & { costs: LoadableCosts; tips?: number };
@@ -226,6 +232,8 @@ export function isValidLedger(v: unknown): v is DayLedger {
   return (
     isValidCosts(l.costs) &&
     Number.isFinite(l.reputationAtOpen) &&
-    Number.isInteger(l.levelAtOpen)
+    Number.isInteger(l.levelAtOpen) &&
+    Array.isArray(l.boughtThisPrep) &&
+    l.boughtThisPrep.every((id) => typeof id === 'string')
   );
 }

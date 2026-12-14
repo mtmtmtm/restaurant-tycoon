@@ -110,7 +110,7 @@ export function PrepPanel({
         </p>
       )}
       {tools.tool === 'rotate' && <p className="hint">Tap furniture to turn it a quarter turn.</p>}
-      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it. Pieces bought this prep refund in full; older ones refund half.</p>}
+      {tools.tool === 'remove' && <p className="hint">Tap furniture to remove it. A piece you placed this prep refunds in full; a starter or earlier-day piece refunds half its own price.</p>}
 
       {warnings.length > 0 && (
         <ul className="reasons" aria-label="Before opening">

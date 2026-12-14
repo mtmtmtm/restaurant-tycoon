@@ -32,8 +32,10 @@ until you choose New game, which replaces it. New game also starts the autosave.
 - Inspect, place, move, rotate, or remove furniture. Pick a piece and a
   rotation, then tap a floor tile. Placement, movement, and rotation check
   access before committing. A refused placement leaves your cash intact.
-  Removing a piece bought this prep refunds it in full; older or starter
-  pieces refund half their price. Chairs are not placeable yet (tables
+  Each piece refunds on its own: removing a piece you placed this prep
+  refunds its full price; removing a starter or earlier-day piece refunds
+  half of that piece's price, even if you bought something else this prep.
+  Chairs are not placeable yet (tables
   already seat their guests).
 - Hire or fire chefs, waiters, and cleaners. Buy ingredient portions. Repair
   worn or broken stations.
@@ -188,7 +190,8 @@ desktop browser and on a touch device (or device emulation):
 
 1. **New game.** Title shows New game; with no save, no Continue. Start one:
    the starter floor appears with a chef, a waiter and a cleaner.
-2. **Prep.** Place a plant, rotate it, move it, remove it (full refund). Put a piece on a
+2. **Prep.** Place a plant, rotate it, move it, remove it (full refund). Remove a starter
+   plant: half its price back. Put a piece on a
    wall or on staff: the refusal lists reasons. Buy 10 portions and see cash
    drop. Set hours to 120 seconds and apply; the forecast updates.
 3. **Play a day.** Open day. Guests queue, take seats, and order. Check that
